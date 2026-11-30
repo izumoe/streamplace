@@ -27,6 +27,7 @@ type BufferedSegment struct {
 	Data                []byte // bare canonical .m4s bytes; never modified once buffered
 	addedAt             time.Time
 	publisherGeneration uint64
+	ingestSession       uint64
 	sourceLabel         string
 	hlsReady            <-chan struct{}
 }
@@ -48,28 +49,21 @@ type segmentBuffer struct {
 func (mm *MediaManager) bufferSegment(did string, start time.Time, published, local bool, segment []byte, generation uint64, label string) {
 	mm.segBuffersMut.Lock()
 	defer mm.segBuffersMut.Unlock()
-	mm.bufferSegmentLocked(did, start, published, local, segment, generation, label, nil)
+	mm.bufferSegmentLocked(did, BufferedSegment{Start: start, Published: published, Local: local, Data: segment, publisherGeneration: generation, sourceLabel: label})
 }
 
 // Caller holds segBuffersMut through the source's subscriber notification.
 // The previous source's readiness keeps asynchronous HLS feeds in source order.
-func (mm *MediaManager) bufferSegmentLocked(did string, start time.Time, published, local bool, segment []byte, generation uint64, label string, hlsReady <-chan struct{}) <-chan struct{} {
+func (mm *MediaManager) bufferSegmentLocked(did string, segment BufferedSegment) <-chan struct{} {
 	now := time.Now()
 	b := mm.segmentBufferLocked(did)
 	var previous <-chan struct{}
 	if len(b.segs) > 0 {
 		previous = b.segs[len(b.segs)-1].hlsReady
 	}
-	b.segs = append(b.segs, BufferedSegment{
-		Start:               start,
-		Published:           published,
-		Local:               local,
-		Data:                append([]byte(nil), segment...),
-		addedAt:             now,
-		publisherGeneration: generation,
-		sourceLabel:         label,
-		hlsReady:            hlsReady,
-	})
+	segment.Data = append([]byte(nil), segment.Data...)
+	segment.addedAt = now
+	b.segs = append(b.segs, segment)
 	mm.evictSegmentBuffersLocked(now)
 	return previous
 }

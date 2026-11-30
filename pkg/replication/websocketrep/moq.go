@@ -19,6 +19,7 @@ import (
 
 	"golang.org/x/sync/errgroup"
 	official "moq.dev/moq"
+	"stream.place/streamplace/pkg/bus"
 	"stream.place/streamplace/pkg/log"
 	"stream.place/streamplace/pkg/media"
 	"stream.place/streamplace/pkg/moq"
@@ -44,10 +45,6 @@ const (
 // deliverable to a subscriber: one that falls behind by more skips ahead
 // rather than validating stale segments.
 const moqMaxAgeUs = uint64(10 * time.Second / time.Microsecond)
-
-// moqLivenessInterval is how often a served broadcast checks that its
-// stream is still live on the bus.
-var moqLivenessInterval = time.Second
 
 // moqTLSRetry is how often a listener without a certificate yet, a new
 // node's ACME one still on its way, asks for it again.
@@ -186,23 +183,6 @@ func (r *WebsocketReplicator) serveBroadcast(ctx context.Context, origin *offici
 		return
 	}
 	defer broadcast.Close()
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	go func() {
-		ticker := time.NewTicker(moqLivenessInterval)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				if !r.bus.HasSegments(streamer, sourceChannel) {
-					cancel()
-					return
-				}
-			}
-		}
-	}()
 	accepted := false
 	r.serveTracks(ctx, streamer, sourceChannel, broadcast, origin, h264Only, func() error {
 		if err := req.Accept(broadcast); err != nil {
@@ -224,7 +204,7 @@ func (r *WebsocketReplicator) serveBroadcast(ctx context.Context, origin *offici
 // catalog: it grows a track at a time, and a subscriber that saw part of
 // the set would reassemble partial segments.
 func (r *WebsocketReplicator) serveTracks(ctx context.Context, streamer, sourceChannel string, broadcast *official.BroadcastProducer, origin *official.OriginProducer, h264Only bool, publish func() error) {
-	source := r.bus.SubscribeSegmentBuf(ctx, streamer, sourceChannel, 2)
+	source := r.bus.SubscribeSegmentSession(ctx, streamer, sourceChannel, 2)
 	defer r.bus.UnsubscribeSegment(context.Background(), streamer, sourceChannel, source)
 	renditions := r.bus.SubscribeSegmentBuf(ctx, streamer, media.RenditionsChannel, 4)
 	defer r.bus.UnsubscribeSegment(context.Background(), streamer, media.RenditionsChannel, renditions)
@@ -240,12 +220,17 @@ func (r *WebsocketReplicator) serveTracks(ctx context.Context, streamer, sourceC
 	var sequence uint64
 	var batchDuration time.Duration
 	var sourceID string
+	var ingestSession uint64
+	var renditionCh <-chan *bus.Seg
 	for {
 		var err error
 		select {
 		case <-ctx.Done():
 			return
-		case seg := <-source.C:
+		case seg, live := <-source.C:
+			if !live {
+				return
+			}
 			if seg.AudioOnly {
 				if h264Only {
 					continue // legacy peers complete audio with their own signer
@@ -264,6 +249,8 @@ func (r *WebsocketReplicator) serveTracks(ctx context.Context, streamer, sourceC
 				}
 				continue
 			}
+			ingestSession = seg.IngestSession
+			renditionCh = renditions.C
 			if !seg.Published {
 				if sourceChannel == media.PlaybackSourceRendition {
 					if stems != nil {
@@ -303,8 +290,8 @@ func (r *WebsocketReplicator) serveTracks(ctx context.Context, streamer, sourceC
 			} else {
 				err = tracks.publish(ctx, broadcast, seg.Muxl, h264Only, func(t *official.CMAFProducer) (*official.CMAFGroupProducer, error) { return t.CreateGroup(n) })
 			}
-		case seg := <-renditions.C:
-			if !seg.Published {
+		case seg := <-renditionCh:
+			if !seg.Published || seg.IngestSession != ingestSession {
 				continue
 			}
 			if sourceChannel == media.PlaybackSourceRendition {

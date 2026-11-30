@@ -81,7 +81,7 @@ func TestFeedStreamTranscoderRebuildsOnNewSession(t *testing.T) {
 	const did = "did:web:didweb.example"
 	base := time.Unix(1700000000, 0).UTC()
 	feedSession := func(epoch uint64, startIdx int) {
-		sctx := withIngestSession(ctx, epoch)
+		sctx := WithIngestSession(ctx, epoch)
 		for i, seg := range segs {
 			// Distinct per-segment StartTime so archived filenames don't collide.
 			vs := &validatedSegment{

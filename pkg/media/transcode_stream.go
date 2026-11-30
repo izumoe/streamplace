@@ -78,7 +78,8 @@ const streamTranscoderIdle = 30 * time.Second
 // encoder stop emitting audio and wedges the stream.
 type ingestSessionKey struct{}
 
-func withIngestSession(ctx context.Context, epoch uint64) context.Context {
+// WithIngestSession carries the source timeline into asynchronous publication.
+func WithIngestSession(ctx context.Context, epoch uint64) context.Context {
 	return context.WithValue(ctx, ingestSessionKey{}, epoch)
 }
 

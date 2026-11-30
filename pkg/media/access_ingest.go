@@ -75,7 +75,7 @@ func (mm *MediaManager) admitPublisher(ctx context.Context, did string) (context
 		ctx = context.WithValue(ctx, publisherAdmissionKey{}, publisherAdmission{did: did, generation: decision.Generation})
 	}
 	if ingestSessionFromContext(ctx) == 0 {
-		ctx = withIngestSession(ctx, mm.nextIngestSession())
+		ctx = WithIngestSession(ctx, mm.nextIngestSession())
 	}
 	return ctx, nil
 }

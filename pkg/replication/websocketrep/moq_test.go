@@ -3,6 +3,7 @@ package websocketrep
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -133,9 +134,6 @@ func TestMoqPlaybackGroupsFollowVideoSyncFrames(t *testing.T) {
 	nextGoP := sign(video[1], true)
 	hidden := sign(video[0][2:3], false)
 	afterHidden := sign(video[0][3:], false)
-	interval := moqLivenessInterval
-	moqLivenessInterval = 10 * time.Millisecond
-	t.Cleanup(func() { moqLivenessInterval = interval })
 	for _, input := range []struct {
 		name   string
 		first  []byte
@@ -247,9 +245,6 @@ func TestMoqServesTheBus(t *testing.T) {
 	gstinit.InitGST()
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	interval := moqLivenessInterval
-	moqLivenessInterval = 10 * time.Millisecond
-	t.Cleanup(func() { moqLivenessInterval = interval })
 	segments := signedSegments(t, ctx)
 	rendition := renditionOf(t, ctx, segments[0])
 
@@ -447,6 +442,61 @@ func TestMoqServesTheBus(t *testing.T) {
 	require.NoError(t, err)
 	requireBatch(restarted, durations[shortest])
 	b.EndSession(ctx, earlyStreamer, media.PlaybackSourceRendition)
+
+	t.Run("quick same-DID republish", func(t *testing.T) {
+		// A former viewer keeps the old track open while the publisher restarts
+		// its clock inside the director's idle window.
+		const did = "did:plc:quick-republish"
+		var session uint64 = 1
+		publish := func(segment []byte) {
+			b.PublishSegment(ctx, did, media.PlaybackSourceRendition, &bus.Seg{
+				IngestSession: session, Muxl: segment, Published: true, BatchDuration: time.Second,
+			})
+		}
+		join := func(viewer *official.Client) *official.TrackConsumer {
+			t.Helper()
+			broadcast, err := requestMoqBroadcast(ctx, viewer, "playback/"+did)
+			require.NoError(t, err)
+			track, err := subscribeMoqTrack(ctx, broadcast, "video1", moqSourcePriority)
+			require.NoError(t, err)
+			t.Cleanup(track.Cancel)
+			return track
+		}
+		firstFrame := func(track *official.TrackConsumer, segment []byte) {
+			t.Helper()
+			tracks, err := media.MuxlTracks(ctx, segment)
+			require.NoError(t, err)
+			fragments, _, err := cmafFragments(tracks["video1"])
+			require.NoError(t, err)
+			group, err := track.NextGroup(ctx)
+			require.NoError(t, err)
+			require.NotNil(t, group)
+			defer group.Cancel()
+			frame, err := group.ReadFrame(ctx)
+			require.NoError(t, err)
+			require.NotNil(t, frame)
+			require.Equal(t, sha256.Sum256(fragments[0]), sha256.Sum256(frame.Payload), "first signed fragment on group %d", group.Sequence())
+		}
+		publish(segments[1])
+		previous := join(client)
+		firstFrame(previous, segments[1])
+		session++
+		publish(segments[0])
+		defer b.EndSession(ctx, did, media.PlaybackSourceRendition)
+		ended, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		group, err := previous.NextGroup(ended)
+		require.NoError(t, ended.Err(), "the previous playback subscription survived the republish")
+		require.Nil(t, group, "the old subscription received the restarted publisher's media")
+		require.NotErrorIs(t, err, context.DeadlineExceeded)
+		viewer, err := r.dialMoq(ctx, moqURL)
+		require.NoError(t, err)
+		defer viewer.Close()
+		current := join(viewer)
+		firstFrame(current, segments[0])
+		publish(segments[1])
+		firstFrame(current, segments[1])
+	})
 
 	b.EndSession(ctx, streamer, moqSourceChannel)
 	select {

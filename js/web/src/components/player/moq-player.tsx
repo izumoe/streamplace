@@ -1,5 +1,11 @@
 import type * as Watch from "@moq/watch";
-import { useEffect, useImperativeHandle, useRef, type RefObject } from "react";
+import {
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 import { useTranslation } from "react-i18next";
 import type { AudioMix, AudioStem } from "./audio-stems";
 import { createMoqSession } from "./moq-session";
@@ -61,6 +67,7 @@ function updateAudioMix(controls: Controls, mix: AudioMix | undefined) {
 
 export function MoQPlayer(props: MoQPlayerProps) {
   const { canvasRef, src, paused, muted, volume, audioMix, ref } = props;
+  const [subscription, setSubscription] = useState(0);
   const propsRef = useRef(props);
   propsRef.current = props;
   const { t } = useTranslation();
@@ -110,6 +117,7 @@ export function MoQPlayer(props: MoQPlayerProps) {
     window.addEventListener("pagehide", pageHidden);
 
     function close() {
+      if (stopped) return;
       stopped = true;
       window.removeEventListener("pagehide", pageHidden);
       session?.close();
@@ -289,8 +297,20 @@ export function MoQPlayer(props: MoQPlayerProps) {
         >(undefined);
         effects.cleanup(currentPlayer.sync.register(publicationJitter));
         effects.run((effect) => {
+          if (stopped) return;
           const catalog = effect.get(currentPlayer.broadcast.out.catalog);
           if (catalog === undefined) {
+            // A publisher can restart its media clock on the same path. Once
+            // its catalog ends, a fresh connection gets the new broadcast.
+            if (
+              videoStarted &&
+              effect.get(currentPlayer.broadcast.out.status) === "offline" &&
+              currentConnection.status.peek() === "connected"
+            ) {
+              close();
+              setSubscription((previous) => previous + 1);
+              return;
+            }
             publicationJitter.set(undefined);
             controlsRef.current = null;
             controls.muted.set(true);
@@ -357,6 +377,7 @@ export function MoQPlayer(props: MoQPlayerProps) {
           currentPlayer.renderer.out.timestamp.subscribe((timestamp) => {
             if (stopped || timestamp === undefined || propsRef.current.paused)
               return;
+            videoStarted = true;
             if (waitingToPlay) {
               waitingToPlay = false;
               propsRef.current.onPlaying();
@@ -409,7 +430,7 @@ export function MoQPlayer(props: MoQPlayerProps) {
     }
     void start();
     return close;
-  }, [src, canvasRef]);
+  }, [src, canvasRef, subscription]);
 
   return null;
 }

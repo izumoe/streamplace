@@ -96,7 +96,7 @@ type MediaManager struct {
 	// SegmentAndSignElem) claims a fresh value, stamped onto its context, so the
 	// per-DID transcoder rebuilds when a streamer reconnects rather than feeding
 	// the restarted media timeline into the previous session's continuous encoder.
-	// See withIngestSession / feedStreamTranscoder.
+	// See WithIngestSession / feedStreamTranscoder.
 	ingestSessionSeq atomic.Uint64
 }
 
@@ -128,6 +128,7 @@ type NewSegmentNotification struct {
 	Metadata            *SegmentMetadata
 	Local               bool
 	PublisherGeneration uint64
+	IngestSession       uint64 // Node-local timeline of the admitted source. Zero for replicated media.
 	// PlaybackPublished means the worker's source phase owns playback, so codec
 	// completion must not publish the same GoP to viewers again.
 	PlaybackPublished bool

@@ -49,7 +49,7 @@ func workerSourceForTest(t testing.TB, fixture string) (string, []byte) {
 // Source publication must carry the original signed bytes and playable samples,
 // without starting canonical archival, HLS, or director side effects.
 func TestWorkerSourceFramePublishesBeforeCompletion(t *testing.T) {
-	ctx := context.Background()
+	ctx := WithIngestSession(t.Context(), 13)
 	streamer, source := workerSourceForTest(t, "h264-opus-frag.mp4")
 	mm := &MediaManager{
 		cli:         &config.CLI{BroadcasterHost: "node.test", AllowedStreams: []string{streamer}},
@@ -76,6 +76,7 @@ func TestWorkerSourceFramePublishesBeforeCompletion(t *testing.T) {
 	require.Equal(t, 1, progress, "source frames must not hide stalled codec completion; only End counts here")
 	require.Len(t, playback.C, 1, "verified source is playable before a completed frame arrives")
 	got := <-playback.C
+	require.Equal(t, uint64(13), got.IngestSession)
 	require.Equal(t, source, got.Muxl, "source signatures and canonical bytes survive publication")
 	valid, err := ValidateMP4Media(ctx, source)
 	require.NoError(t, err)
@@ -183,7 +184,7 @@ func TestWorkerSourceFrameAdmission(t *testing.T) {
 // Completion is independently validated and reaches canonical consumers even
 // when main did not receive its source frame during a restart.
 func TestWorkerCompletedSourceFrameDistributes(t *testing.T) {
-	ctx := context.Background()
+	ctx := WithIngestSession(t.Context(), 13)
 	streamer, source := workerSourceForTest(t, "h264-opus-frag.mp4")
 	for _, bitrateGuard := range []bool{false, true} {
 		name := "early playback"
@@ -210,6 +211,7 @@ func TestWorkerCompletedSourceFrameDistributes(t *testing.T) {
 			require.Equal(t, source, buffered[0].Data)
 			select {
 			case got := <-notifications:
+				require.Equal(t, uint64(13), got.IngestSession)
 				require.Equal(t, source, got.Muxl)
 				require.Equal(t, streamer, got.Segment.RepoDID)
 				require.NotEmpty(t, got.Data)

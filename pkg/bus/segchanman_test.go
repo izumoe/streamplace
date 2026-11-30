@@ -133,3 +133,42 @@ func TestLatestSegmentIgnoresAudioContinuations(t *testing.T) {
 	b.EndSession(t.Context(), "streamer", "source")
 	require.Nil(t, b.LatestSegment("streamer", "source"))
 }
+
+func TestPlaybackReplayFollowsPublisherSession(t *testing.T) {
+	ctx := t.Context()
+	b := NewBus()
+	const did, channel = "streamer", "playback-source"
+	publish := func(segment *Seg) { b.PublishSegment(ctx, did, channel, segment) }
+	requireClosed := func(sub *SegChan) {
+		t.Helper()
+		select {
+		case _, open := <-sub.C:
+			require.False(t, open, "a finished subscription must end after draining")
+		default:
+			t.Fatal("subscription is still waiting for media")
+		}
+	}
+	first := &Seg{IngestSession: 1, Filepath: "first"}
+	second := &Seg{IngestSession: 2, Filepath: "second"}
+	publish(first)
+	old := b.SubscribeSegmentSession(ctx, did, channel, 2)
+	require.Same(t, first, <-old.C)
+	follower := b.SubscribeSegment(ctx, did, channel)
+	defer b.UnsubscribeSegment(ctx, did, channel, follower)
+	publish(&Seg{IngestSession: 2, AudioOnly: true})
+	require.Empty(t, old.C, "a continuation cannot take over the source")
+	publish(second)
+	requireClosed(old)
+	require.Same(t, second, <-follower.C, "continuous subscriptions follow the publisher")
+	publish(first)
+	publish(&Seg{IngestSession: 1, AudioOnly: true})
+	current := b.SubscribeSegmentSession(ctx, did, channel, 2)
+	require.Len(t, current.C, 1, "late work cannot reenter the new publisher's replay")
+	require.Same(t, second, <-current.C)
+	b.EndSessionIfCurrent(ctx, did, channel, first)
+	next := &Seg{IngestSession: 2}
+	publish(next)
+	require.Same(t, next, <-current.C)
+	b.EndSessionIfCurrent(ctx, did, channel, next)
+	requireClosed(current)
+}

@@ -3,6 +3,7 @@ package bus
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"go.opentelemetry.io/otel"
@@ -13,6 +14,7 @@ import (
 // it's a segment channel manager, you see
 
 type Seg struct {
+	IngestSession     uint64 // local publisher connection; zero for replicated media
 	Filepath          string
 	Data              []byte        // presentation flat MP4
 	Muxl              []byte        // bare canonical .m4s (blindly concatenatable)
@@ -53,8 +55,9 @@ type PacketizedSegment struct {
 var chanSize = 1024
 
 type SegChan struct {
-	C       chan *Seg
-	Context context.Context
+	C           chan *Seg
+	Context     context.Context
+	sessionOnly bool
 }
 
 var bufSize = 10
@@ -71,14 +74,19 @@ func (b *Bus) SubscribeSegment(ctx context.Context, user string, rendition strin
 // get a channel to subscribe to new segments for a given user and rendition,
 // starting with bufSize cached segments that we already have
 func (b *Bus) SubscribeSegmentBuf(ctx context.Context, user string, rendition string, bufSize int) *SegChan {
+	return b.subscribeSegments(ctx, user, rendition, bufSize, false)
+}
+
+// SubscribeSegmentSession drains and closes when the current publisher ends.
+// An offline rendition returns a closed subscription.
+func (b *Bus) SubscribeSegmentSession(ctx context.Context, user, rendition string, bufSize int) *SegChan {
+	return b.subscribeSegments(ctx, user, rendition, bufSize, true)
+}
+
+func (b *Bus) subscribeSegments(ctx context.Context, user, rendition string, bufSize int, sessionOnly bool) *SegChan {
 	key := segChanKey(user, rendition)
 	b.segChansMutex.Lock()
 	defer b.segChansMutex.Unlock()
-	chs, ok := b.segChans[key]
-	if !ok {
-		chs = []*SegChan{}
-		b.segChans[key] = chs
-	}
 	// Buffered, and fed in publication order by PublishSegment itself (no
 	// goroutine per segment, which delivered bursts in random order); a
 	// subscriber that falls chanSize segments behind loses segments rather
@@ -87,17 +95,17 @@ func (b *Bus) SubscribeSegmentBuf(ctx context.Context, user string, rendition st
 	ch := make(chan *Seg, chanSize)
 	b.segBufMutex.RLock()
 	defer b.segBufMutex.RUnlock()
-	curBuf, ok := b.segBuf[key]
-	if ok {
-		if bufSize > len(curBuf) {
-			bufSize = len(curBuf)
-		}
-		for i := 0; i < bufSize; i += 1 {
-			ch <- curBuf[len(curBuf)-bufSize+i]
-		}
+	curBuf := b.segBuf[key]
+	segChan := &SegChan{C: ch, Context: ctx, sessionOnly: sessionOnly}
+	if sessionOnly && len(curBuf) == 0 {
+		close(ch)
+		return segChan
 	}
-	segChan := &SegChan{C: ch, Context: ctx}
-	chs = append(chs, segChan)
+	bufSize = min(max(bufSize, 0), len(curBuf))
+	for _, seg := range curBuf[len(curBuf)-bufSize:] {
+		ch <- seg
+	}
+	chs := append(b.segChans[key], segChan)
 	b.segChans[key] = chs
 	spmetrics.SegmentSubscriptionsOpen.WithLabelValues(user, rendition).Set(float64(len(chs)))
 	return segChan
@@ -160,10 +168,18 @@ func (b *Bus) PublishSegment(ctx context.Context, user string, rendition string,
 	defer b.segChansMutex.Unlock()
 	b.segBufMutex.Lock()
 	defer b.segBufMutex.Unlock()
-	curBuf, ok := b.segBuf[key]
-	if !ok {
-		curBuf = []*Seg{}
-		b.segBuf[key] = curBuf
+	curBuf := b.segBuf[key]
+	if len(curBuf) > 0 {
+		previous := curBuf[len(curBuf)-1].IngestSession
+		if previous != seg.IngestSession {
+			// Local epochs increase at admission. Delayed work and audio
+			// continuations cannot replace the current publisher's timeline.
+			if seg.AudioOnly || (seg.IngestSession != 0 && seg.IngestSession < previous) {
+				return
+			}
+			b.endSegmentSessionLocked(user, rendition, key)
+			curBuf = nil
+		}
 	}
 	curBuf = append(curBuf, seg)
 	if len(curBuf) > bufSize {
@@ -191,8 +207,27 @@ func (b *Bus) EndSession(ctx context.Context, user string, rendition string) {
 	b.segBufMutex.Lock()
 	defer b.segBufMutex.Unlock()
 
-	key := segChanKey(user, rendition)
+	b.endSegmentSessionLocked(user, rendition, segChanKey(user, rendition))
+}
+
+func (b *Bus) endSegmentSessionLocked(user, rendition, key string) {
 	delete(b.segBuf, key)
+	previous := b.segChans[key]
+	remaining := slices.DeleteFunc(previous, func(sub *SegChan) bool {
+		if sub.sessionOnly {
+			close(sub.C)
+		}
+		return sub.sessionOnly
+	})
+	if len(remaining) == len(previous) {
+		return
+	}
+	if len(remaining) == 0 {
+		delete(b.segChans, key)
+	} else {
+		b.segChans[key] = remaining
+	}
+	spmetrics.SegmentSubscriptionsOpen.WithLabelValues(user, rendition).Set(float64(len(remaining)))
 }
 
 // EndSessionIfCurrent clears a producer's cache only while its last segment is
@@ -205,6 +240,6 @@ func (b *Bus) EndSessionIfCurrent(ctx context.Context, user, rendition string, l
 	key := segChanKey(user, rendition)
 	segments := b.segBuf[key]
 	if len(segments) > 0 && segments[len(segments)-1] == last {
-		delete(b.segBuf, key)
+		b.endSegmentSessionLocked(user, rendition, key)
 	}
 }

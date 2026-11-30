@@ -22,7 +22,7 @@ export function createLatencyExperiment(
   tone.frequency.value = 440;
   tone.connect(destination);
   stream.addTrack(destination.stream.getAudioTracks()[0]);
-  const publisher = new RTCPeerConnection({ bundlePolicy: "max-bundle" });
+  let publisher = new RTCPeerConnection({ bundlePolicy: "max-bundle" });
   const receiver = new RTCPeerConnection({ bundlePolicy: "max-bundle" });
   const video = document.createElement("video");
   video.width = 640;
@@ -278,6 +278,22 @@ export function createLatencyExperiment(
       }),
     );
   }
+  async function publish(key: string) {
+    for (const kind of ["audio", "video"] as const) {
+      const sender = publisher.addTransceiver(
+        stream.getTracks().find((track) => track.kind === kind)!,
+        { direction: "sendrecv" },
+      );
+      const codecs = RTCRtpSender.getCapabilities(kind)!.codecs.filter(
+        (codec) =>
+          codec.mimeType.toLowerCase() ===
+          (kind === "audio" ? "audio/opus" : "video/h264"),
+      );
+      if (!codecs.length) throw new Error(`publisher: no ${kind} codec`);
+      sender.setCodecPreferences(codecs);
+    }
+    await exchange("WHIP", publisher, `${server}/api/ingest/webrtc`, key);
+  }
   return {
     async start(key: string) {
       times.publishStarted = performance.now();
@@ -285,20 +301,7 @@ export function createLatencyExperiment(
       await audio.resume();
       paint();
       paintTimer = setInterval(paint, 1000 / 30);
-      for (const kind of ["audio", "video"] as const) {
-        const sender = publisher.addTransceiver(
-          stream.getTracks().find((track) => track.kind === kind)!,
-          { direction: "sendrecv" },
-        );
-        const codecs = RTCRtpSender.getCapabilities(kind)!.codecs.filter(
-          (codec) =>
-            codec.mimeType.toLowerCase() ===
-            (kind === "audio" ? "audio/opus" : "video/h264"),
-        );
-        if (!codecs.length) throw new Error(`publisher: no ${kind} codec`);
-        sender.setCodecPreferences(codecs);
-      }
-      await exchange("WHIP", publisher, `${server}/api/ingest/webrtc`, key);
+      await publish(key);
       if (includeMoq)
         await until(
           async () => {
@@ -314,6 +317,21 @@ export function createLatencyExperiment(
         );
       times.sourceReady = performance.now();
       rtc.push(await stats());
+    },
+    async restartPublisher(key: string) {
+      publisher.close();
+      publisher = new RTCPeerConnection({ bundlePolicy: "max-bundle" });
+      const firstMarker = id;
+      tone.frequency.value = 880;
+      await publish(key);
+      return firstMarker;
+    },
+    latestMarkers() {
+      const last = (frames: Frame[]) => {
+        const frame = frames.at(-1);
+        return frame?.generatedAt != null ? frame.id! : -1;
+      };
+      return { moq: last(moq), whep: last(whep) };
     },
     async openViewers() {
       const readMoq = reader(moq),

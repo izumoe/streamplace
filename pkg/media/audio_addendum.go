@@ -208,7 +208,7 @@ func (mm *MediaManager) receiveAudioAddendum(ctx context.Context, did string, da
 	}
 	meta := *matchedMeta
 	meta.Published = published
-	vs := &validatedSegment{repoDID: did, label: matchedLabel, meta: &meta, local: matched.Local, publisherGeneration: matched.publisherGeneration}
+	vs := &validatedSegment{repoDID: did, label: matchedLabel, meta: &meta, local: matched.Local, publisherGeneration: matched.publisherGeneration, ingestSession: matched.ingestSession}
 	return mm.publishAudioAddendum(ctx, vs, data)
 }
 
@@ -272,6 +272,7 @@ func (mm *MediaManager) publishAudioAddendum(ctx context.Context, vs *validatedS
 	mm.notifySubscribers(ctx, &NewSegmentNotification{
 		Segment: &localdb.Segment{ID: vs.label, RepoDID: vs.repoDID, StartTime: vs.meta.StartTime.Time()},
 		Muxl:    data, Metadata: vs.meta, Local: vs.local, PublisherGeneration: vs.publisherGeneration, AudioOnly: true,
+		IngestSession: vs.ingestSession,
 	})
 	return nil
 }
@@ -322,7 +323,7 @@ func (mm *MediaManager) PublishAudioAddendum(ctx context.Context, did string, da
 	if cat == nil || cat.Audio == nil || len(cat.Audio.Renditions) != 1 {
 		return fmt.Errorf("audio continuation must contain one audio track")
 	}
-	seg := &bus.Seg{Filepath: source, Muxl: data, Published: published, AudioOnly: true}
+	seg := &bus.Seg{Filepath: source, Muxl: data, Published: published, AudioOnly: true, IngestSession: ingestSessionFromContext(ctx)}
 	for _, config := range cat.Audio.Renditions {
 		if !isOpusCodec(config.Codec) {
 			continue

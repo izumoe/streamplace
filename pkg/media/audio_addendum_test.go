@@ -44,7 +44,12 @@ func TestAudioAddendumPreservesSourceAndAdmission(t *testing.T) {
 	for _, data := range completed {
 		valid, err := ValidateMP4MediaC2PA(ctx, data)
 		require.NoError(t, err)
-		mm.bufferSegment(did, valid.Meta.StartTime.Time(), true, true, data, generation, *valid.Manifest.Label)
+		mm.segBuffersMut.Lock()
+		mm.bufferSegmentLocked(did, BufferedSegment{
+			Start: valid.Meta.StartTime.Time(), Published: true, Local: true, Data: data,
+			publisherGeneration: generation, ingestSession: ingestSessionFromContext(admitted), sourceLabel: *valid.Manifest.Label,
+		})
+		mm.segBuffersMut.Unlock()
 	}
 	before := mm.BufferedSegments(did)
 	notifications := mm.NewSegment()
@@ -57,6 +62,7 @@ func TestAudioAddendumPreservesSourceAndAdmission(t *testing.T) {
 	select {
 	case notification := <-notifications:
 		require.True(t, notification.AudioOnly)
+		require.Equal(t, ingestSessionFromContext(admitted), notification.IngestSession)
 		require.Equal(t, tail, notification.Muxl)
 		require.True(t, notification.Metadata.Published)
 	case <-time.After(time.Second):

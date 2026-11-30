@@ -127,7 +127,7 @@ func TestAudioAddendumWaitsForSourcePublication(t *testing.T) {
 			}
 			require.NoError(t, ss.NewSegment(ctx, &media.NewSegmentNotification{
 				Segment: &localdb.Segment{ID: sourceID, RepoDID: did, StartTime: start},
-				Muxl:    audio, AudioOnly: true, Local: true,
+				Muxl:    audio, AudioOnly: true, Local: true, IngestSession: 13,
 				Metadata: &media.SegmentMetadata{Creator: did, StartTime: aqtime.FromTime(start), Published: test.tailPublic},
 			}))
 			require.Eventually(t, func() bool {
@@ -139,7 +139,7 @@ func TestAudioAddendumWaitsForSourcePublication(t *testing.T) {
 			require.Empty(t, playback.C)
 			require.NoError(t, ss.AddToWebRTC(ctx, &placestream.Segment{
 				Creator: did, Video: []placestream.Segment_Video{{Codec: "h264"}},
-			}, "source", &bus.Seg{Filepath: sourceID, Muxl: source, Published: test.sourcePublic}, first))
+			}, "source", &bus.Seg{Filepath: sourceID, Muxl: source, Published: test.sourcePublic, IngestSession: 13}, first))
 			if test.videoPending {
 				require.Eventually(t, func() bool {
 					ss.renditions.mu.Lock()
@@ -154,6 +154,7 @@ func TestAudioAddendumWaitsForSourcePublication(t *testing.T) {
 			require.Equal(t, source, (<-canonical.C).Muxl)
 			require.Empty(t, addenda.C, "audio shares the ordered source channel rather than racing video renditions")
 			addendum := <-canonical.C
+			require.Equal(t, uint64(13), addendum.IngestSession)
 			require.Equal(t, audio, addendum.Muxl)
 			require.True(t, addendum.AudioOnly)
 			require.Equal(t, published, addendum.Published)

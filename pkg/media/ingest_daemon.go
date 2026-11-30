@@ -483,6 +483,8 @@ func (mm *MediaManager) ResumeDetachedWorkers(ctx context.Context) {
 				killWorkerPID(ctx, meta.PID, streamer)
 				continue
 			}
+		} else {
+			workerCtx = WithIngestSession(ctx, mm.nextIngestSession())
 		}
 		log.Log(ctx, "resuming detached ingest worker", "socket", sock, "streamer", streamer)
 		go func() {

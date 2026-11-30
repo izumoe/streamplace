@@ -109,6 +109,7 @@ type validatedSegment struct {
 	local               bool
 	playbackPublished   bool
 	publisherGeneration uint64
+	ingestSession       uint64
 }
 
 // Source and completed frames each pass the normal validation gates. They do
@@ -133,6 +134,7 @@ func (mm *MediaManager) consumeSourcePhase(ctx context.Context, segment []byte, 
 	}
 	seg := &bus.Seg{
 		Filepath:      vs.label,
+		IngestSession: vs.ingestSession,
 		Data:          playable,
 		Muxl:          segment,
 		BatchDuration: vs.mediaData.BatchDuration,
@@ -241,8 +243,9 @@ func (mm *MediaManager) validateSource(ctx context.Context, buf []byte, local bo
 		signingKeyDID = signingKey.DID
 	}
 
-	var generation uint64
+	var generation, ingestSession uint64
 	if local {
+		ingestSession = ingestSessionFromContext(ctx)
 		var err error
 		generation, err = mm.checkPublisherContext(ctx, repoDID)
 		if err != nil {
@@ -285,6 +288,7 @@ func (mm *MediaManager) validateSource(ctx context.Context, buf []byte, local bo
 		signingKeyDID:       signingKeyDID,
 		local:               local,
 		publisherGeneration: generation,
+		ingestSession:       ingestSession,
 	}, valid.Playable, nil
 }
 
@@ -392,7 +396,11 @@ func (mm *MediaManager) distributeSegment(ctx context.Context, vs *validatedSegm
 	}
 	hlsReady := make(chan struct{})
 	mm.segBuffersMut.Lock()
-	previousHLS := mm.bufferSegmentLocked(vs.repoDID, meta.StartTime.Time(), meta.Published, vs.local, seg, vs.publisherGeneration, vs.label, hlsReady)
+	previousHLS := mm.bufferSegmentLocked(vs.repoDID, BufferedSegment{
+		Start: meta.StartTime.Time(), Published: meta.Published, Local: vs.local, Data: seg,
+		publisherGeneration: vs.publisherGeneration, ingestSession: vs.ingestSession,
+		sourceLabel: vs.label, hlsReady: hlsReady,
+	})
 
 	mm.notifySubscribers(ctx, &NewSegmentNotification{
 		Segment:             dbSeg,
@@ -401,6 +409,7 @@ func (mm *MediaManager) distributeSegment(ctx context.Context, vs *validatedSegm
 		Metadata:            meta,
 		Local:               vs.local,
 		PublisherGeneration: vs.publisherGeneration,
+		IngestSession:       vs.ingestSession,
 		PlaybackPublished:   vs.playbackPublished,
 	})
 	mm.segBuffersMut.Unlock()

@@ -281,6 +281,7 @@ func (ss *StreamSession) NewSegment(ctx context.Context, notif *media.NewSegment
 			if admitted == nil || notif.Segment.ID == "" || admitted.Filepath != notif.Segment.ID {
 				return fmt.Errorf("audio continuation source was not admitted")
 			}
+			ctx := media.WithIngestSession(ctx, admitted.IngestSession)
 			return ss.mm.PublishAudioAddendum(ctx, notif.Segment.RepoDID, notif.Muxl, notif.Segment.ID, notif.Segment.StartTime, published && admitted.Published)
 		})
 		return nil
@@ -375,6 +376,7 @@ func (ss *StreamSession) NewSegment(ctx context.Context, notif *media.NewSegment
 	ss.Go(ctx, func() error {
 		return ss.AddPlaybackSegment(ctx, spseg, "source", &bus.Seg{
 			Filepath:          notif.Segment.ID,
+			IngestSession:     notif.IngestSession,
 			Data:              notif.Data,
 			Muxl:              notif.Muxl,
 			Published:         notif.Metadata.Published,
@@ -1035,8 +1037,9 @@ func (ss *StreamSession) Transcode(ctx context.Context, spseg *placestream.Segme
 			return fmt.Errorf("failed to write transcoded segment file: %w", err)
 		}
 		playback[i] = &bus.Seg{
-			Filepath: fd.Name(),
-			Data:     seg,
+			Filepath:      fd.Name(),
+			Data:          seg,
+			IngestSession: notif.IngestSession,
 			// Carries the source's state: WebRTC playback hands an
 			// unpublished segment only to the streamer, and a rendition
 			// with the flag unset was refused to every viewer.
@@ -1073,8 +1076,9 @@ func (ss *StreamSession) Transcode(ctx context.Context, spseg *placestream.Segme
 			return err
 		}
 		ss.bus.PublishSegment(ctx, spseg.Creator, media.RenditionsChannel, &bus.Seg{
-			Muxl:      addendum,
-			Published: notif.Metadata.Published,
+			Muxl:          addendum,
+			Published:     notif.Metadata.Published,
+			IngestSession: notif.IngestSession,
 		})
 	}
 	compatibleSource := false
@@ -1089,7 +1093,7 @@ func (ss *StreamSession) Transcode(ctx context.Context, spseg *placestream.Segme
 			combined := make([]byte, 0, len(notif.Muxl)+len(addendum))
 			combined = append(combined, notif.Muxl...)
 			combined = append(combined, addendum...)
-			ss.bus.PublishSegment(ctx, spseg.Creator, media.RTMPSourceRendition, &bus.Seg{Muxl: combined, Published: notif.Metadata.Published})
+			ss.bus.PublishSegment(ctx, spseg.Creator, media.RTMPSourceRendition, &bus.Seg{Muxl: combined, Published: notif.Metadata.Published, IngestSession: notif.IngestSession})
 		}
 	}
 	for i, seg := range playback {
@@ -1158,7 +1162,7 @@ func (ss *StreamSession) AddToWebRTC(ctx context.Context, spseg *placestream.Seg
 				log.Warn(ctx, "invalid supplied video track ID", "track", *video.TrackId)
 				continue
 			}
-			frame := &bus.Seg{Filepath: seg.Filepath, Muxl: seg.Muxl, Published: seg.Published}
+			frame := &bus.Seg{Filepath: seg.Filepath, Muxl: seg.Muxl, Published: seg.Published, IngestSession: seg.IngestSession}
 			frame.PacketizedData, err = media.Packetize(ctx, ss.cli, frame, uint32(id))
 			if err != nil {
 				log.Warn(ctx, "could not packetize supplied rendition", "rendition", name, "error", err)
