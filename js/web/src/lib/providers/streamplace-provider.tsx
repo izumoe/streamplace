@@ -12,6 +12,7 @@ export default function StreamplaceProvider({
   const pdsAgent = useStore((state) => state.pdsAgent);
   const anonPDSAgent = useStore((state) => state.anonPDSAgent);
   const fetchBroadcasterDID = useStore((state) => state.fetchBroadcasterDID);
+  const fetchEnvConfig = useStore((state) => state.fetchEnvConfig);
   const fetchBranding = useStore((state) => state.fetchBranding);
 
   useEffect(() => {
@@ -24,10 +25,18 @@ export default function StreamplaceProvider({
     // wait until agent is ready
     if (!initialized || (!pdsAgent && !anonPDSAgent)) return;
 
+    void fetchEnvConfig();
     fetchBroadcasterDID().then(() => {
       fetchBranding({ force: false });
     });
-  }, [initialized, pdsAgent, anonPDSAgent, fetchBroadcasterDID, fetchBranding]);
+  }, [
+    initialized,
+    pdsAgent,
+    anonPDSAgent,
+    fetchBroadcasterDID,
+    fetchEnvConfig,
+    fetchBranding,
+  ]);
 
   return <>{children}</>;
 }

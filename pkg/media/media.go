@@ -14,7 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
-	"github.com/pion/webrtc/v4"
+	"github.com/pion/webrtc/v5"
 	"go.opentelemetry.io/otel"
 	"stream.place/streamplace/pkg/access"
 	"stream.place/streamplace/pkg/aqtime"
@@ -41,10 +41,11 @@ const SegmentsDir = "segments"
 const StreamplaceMetadata = "cawg.metadata"
 
 type MediaManager struct {
-	Access         access.Checker
-	cli            *config.CLI
-	liveWindows    map[string]*liveWindowState
-	liveWindowsMut sync.Mutex
+	Access          access.Checker
+	cli             *config.CLI
+	liveWindows     map[string]*liveWindowState
+	liveWindowsMut  sync.Mutex
+	prelivePlayback map[string]prelivePlay
 	// segBuffers holds each stream's recent canonical segments in memory: the
 	// part of a stream this node can clip that no recording holds yet. Keyed
 	// by repoDID. See segment_buffer.go.

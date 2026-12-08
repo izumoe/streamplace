@@ -10,13 +10,14 @@ import (
 
 	"github.com/go-gst/go-gst/pkg/gst"
 	app "github.com/go-gst/go-gst/pkg/gstapp"
-	"github.com/pion/webrtc/v4"
-	pionmedia "github.com/pion/webrtc/v4/pkg/media"
+	"github.com/pion/webrtc/v5"
+	pionmedia "github.com/pion/webrtc/v5/pkg/media"
 	"golang.org/x/sync/errgroup"
 	"stream.place/streamplace/pkg/crypto/spkey"
 	"stream.place/streamplace/pkg/gstinit"
 	"stream.place/streamplace/pkg/gstpipeline"
 	"stream.place/streamplace/pkg/log"
+	"stream.place/streamplace/pkg/media"
 )
 
 func WHIP(ctx context.Context, streamKey string, count int, viewers int, duration time.Duration, file string, endpoint string, freezeAfter time.Duration, retry time.Duration) error {
@@ -337,10 +338,14 @@ func (w *WHIPClient) WHIP(ctx context.Context) (retErr error) {
 func (w *WHIPClient) StartWHIPConnection(ctx context.Context, streamKey string, did string) (*WHIPConnection, error) {
 
 	// Prepare the configuration
-	config := webrtc.Configuration{}
+	config, err := media.NewWebRTCConfig(webrtc.Configuration{})
+	if err != nil {
+		return nil, err
+	}
 
 	// Create a new RTCPeerConnection
-	peerConnection, err := webrtc.NewPeerConnection(config)
+	api := webrtc.NewAPI(webrtc.WithSettingEngine(media.NewWebRTCSettingEngine()))
+	peerConnection, err := api.NewPeerConnection(config)
 	if err != nil {
 		return nil, err
 	}

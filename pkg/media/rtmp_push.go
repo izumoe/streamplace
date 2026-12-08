@@ -19,6 +19,7 @@ import (
 	"stream.place/streamplace/pkg/log"
 	"stream.place/streamplace/pkg/muxl"
 	"stream.place/streamplace/pkg/placestream"
+	"stream.place/streamplace/pkg/sptls"
 )
 
 // RTMPPush is the in-process multistream egress: it assembles the streamer's
@@ -306,7 +307,7 @@ func (mm *MediaManager) RunTLSFForwarder(ctx context.Context, dest string) (stri
 		return "", fmt.Errorf("failed to parse destination URL: %w", err)
 	}
 	return mm.runForwarder(ctx, dest, func(destHost string) (net.Conn, error) {
-		dialer := tls.Dialer{Config: &tls.Config{ServerName: destURL.Hostname()}}
+		dialer := tls.Dialer{Config: sptls.ClientConfig(&tls.Config{ServerName: destURL.Hostname()})}
 		return dialer.DialContext(ctx, "tcp", destHost)
 	})
 }

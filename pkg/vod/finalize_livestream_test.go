@@ -3,6 +3,8 @@ package vod
 import (
 	"bytes"
 	"context"
+	"errors"
+	"io"
 	"os"
 	"sort"
 	"testing"
@@ -12,6 +14,7 @@ import (
 	"stream.place/streamplace/pkg/bdasl"
 	"stream.place/streamplace/pkg/blob"
 	"stream.place/streamplace/pkg/log"
+	"stream.place/streamplace/pkg/muxl"
 )
 
 // TestFinalizeHeaderConcat is the gating test for live-to-VOD finalize: it
@@ -170,4 +173,20 @@ func minFirstOffset(t *testing.T, m *Metafile) int64 {
 		}
 	}
 	return min
+}
+
+func captureInitHeader(ctx context.Context, store blob.Store, key string) ([]byte, error) {
+	r, err := store.Open(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	defer r.Close()
+	var buf bytes.Buffer
+	if err := muxl.RunMuxlWrapInit(ctx, io.NewSectionReader(r, 0, r.Size()), &buf); err != nil {
+		return nil, err
+	}
+	if buf.Len() == 0 {
+		return nil, errors.New("muxl produced an empty init header")
+	}
+	return buf.Bytes(), nil
 }

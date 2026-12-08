@@ -16,6 +16,7 @@ import { Text, View } from "../ui/index";
 import { Loader } from "../ui/loader";
 import { srcToUrl } from "./shared";
 import useWebRTC, { useWebRTCIngest } from "./use-webrtc";
+import { vodLevelsFromHls } from "./vod-levels";
 import {
   logWebRTCDiagnostics,
   useWebRTCDiagnostics,
@@ -85,6 +86,7 @@ export default function WebVideo(props?: {
   const src = usePlayerStore((x) => x.src);
   const setPlayerWidth = usePlayerStore((x) => x.setPlayerWidth);
   const setPlayerHeight = usePlayerStore((x) => x.setPlayerHeight);
+  const playbackRate = usePlayerStore((x) => x.playbackRate);
   const { url, protocol } = srcToUrl({ src: src, selectedRendition }, inProto);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -96,6 +98,10 @@ export default function WebVideo(props?: {
       setPlayerHeight(dimensions.height);
     }
   }, [dimensions, setPlayerWidth, setPlayerHeight]);
+
+  useEffect(() => {
+    if (videoRef.current) videoRef.current.playbackRate = playbackRate;
+  }, [playbackRate, protocol, url]);
 
   const playerProps = {
     url,
@@ -164,7 +170,7 @@ const VideoElement = forwardRef<
     console.log("Sending", evType, "status to", url);
     playerEvent(url, now.toISOString(), evType, {});
   };
-  const [firstAttempt, setFirstAttempt] = useState(true);
+  const firstAttempt = useRef(true);
   const setAutoplayFailed = usePlayerStore((x) => x.setAutoplayFailed);
 
   const localVideoRef = props.videoRef ?? useRef<HTMLVideoElement | null>(null);
@@ -193,47 +199,67 @@ const VideoElement = forwardRef<
     };
   }, []);
 
+  const attemptInitialPlayback = () => {
+    const video = localVideoRef.current;
+    if (!firstAttempt.current || !video) return;
+
+    firstAttempt.current = false;
+    console.log("Attempting to play video");
+    video.play().catch((err) => {
+      console.log("error playing video", err.name);
+      if (err.name === "NotAllowedError") {
+        if (mode === "vod") {
+          setAutoplayFailed(true);
+        } else if (localVideoRef.current) {
+          console.log("Setting muted and retrying");
+          setMuted(true);
+          localVideoRef.current.muted = true;
+          localVideoRef.current
+            .play()
+            .then(() => {
+              console.log("Muted play succeeded");
+              setMuteWasForced(true);
+            })
+            .catch((err) => {
+              console.error("Muted play also failed", err);
+              setAutoplayFailed(true);
+            });
+        }
+      } else {
+        // For other errors (not NotAllowedError), also show play button
+        setAutoplayFailed(true);
+      }
+    });
+  };
+
+  const canPlay = (e) => {
+    if (localVideoRef.current && !localVideoRef.current.paused) {
+      setStatus(PlayerStatus.PLAYING);
+    }
+    event("canplay")(e);
+    attemptInitialPlayback();
+  };
+
   const canPlayThrough = (e) => {
     console.log("canPlayThrough called", {
-      firstAttempt,
+      firstAttempt: firstAttempt.current,
       videoRef: !!localVideoRef.current,
     });
-    setStatus(PlayerStatus.PLAYING);
-    event("canplaythrough")(e);
-    if (firstAttempt && localVideoRef.current) {
-      setFirstAttempt(false);
-      console.log("Attempting to play video");
-      localVideoRef.current.play().catch((err) => {
-        console.log("error playing video", err.name);
-        if (err.name === "NotAllowedError") {
-          if (mode === "vod") {
-            setAutoplayFailed(true);
-          } else if (localVideoRef.current) {
-            console.log("Setting muted and retrying");
-            setMuted(true);
-            localVideoRef.current.muted = true;
-            localVideoRef.current
-              .play()
-              .then(() => {
-                console.log("Muted play succeeded");
-                setMuteWasForced(true);
-              })
-              .catch((err) => {
-                console.error("Muted play also failed", err);
-                setAutoplayFailed(true);
-              });
-          }
-        } else {
-          // For other errors (not NotAllowedError), also show play button
-          setAutoplayFailed(true);
-        }
-      });
+    if (!localVideoRef.current?.paused) {
+      setStatus(PlayerStatus.PLAYING);
     }
+    event("canplaythrough")(e);
+    attemptInitialPlayback();
   };
 
   const handlePlaying = (e) => {
     setAutoplayFailed(false);
     event("playing")(e);
+  };
+
+  const handlePause = (e) => {
+    firstAttempt.current = false;
+    event("pause")(e);
   };
 
   useEffect(() => {
@@ -286,7 +312,7 @@ const VideoElement = forwardRef<
       onMouseMove={setUserInteraction}
       onClick={setUserInteraction}
       onAbort={event("abort")}
-      onCanPlay={eventLogger}
+      onCanPlay={canPlay}
       onCanPlayThroughCapture={eventLogger}
       onCanPlayThrough={canPlayThrough}
       onEmptied={event("emptied")}
@@ -296,12 +322,21 @@ const VideoElement = forwardRef<
       onLoadedData={event("loadeddata")}
       onLoadedMetadata={event("loadedmetadata")}
       onLoadStart={event("loadstart")}
-      onPause={event("pause")}
+      onPause={handlePause}
       onPlay={event("play")}
       onPlaying={handlePlaying}
       onRateChange={event("ratechange")}
-      onSeeked={event("seeked")}
-      onSeeking={event("seeking")}
+      onSeeked={(e) => {
+        const el = localVideoRef.current;
+        if (el) {
+          setStatus(el.paused ? PlayerStatus.PAUSE : PlayerStatus.PLAYING);
+        }
+        event("seeked")(e);
+      }}
+      onSeeking={(e) => {
+        setStatus(PlayerStatus.WAITING);
+        event("seeking")(e);
+      }}
       onStalled={event("stalled")}
       onSuspend={event("suspend")}
       onTimeUpdate={(e) => {
@@ -409,21 +444,11 @@ export function HLSPlayer(props: VideoProps) {
         if (!localRef.current) {
           return;
         }
-        localRef.current.play();
         const pinned = levelFor(hls, selectedRenditionRef.current);
         if (pinned !== -1) {
           hls.currentLevel = pinned;
         }
-        if (mode === "vod" && hls.levels.length > 1) {
-          setVodLevels(
-            hls.levels.map((l) => ({
-              name:
-                l.height > 0
-                  ? `${l.height}p`
-                  : `${Math.round(l.bitrate / 1000)}k`,
-            })),
-          );
-        }
+        setVodLevels(vodLevelsFromHls(mode, hls.levels));
       });
       hls.on(HlsClass.Events.LEVEL_SWITCHED, (_, data) => {
         const l = hls.levels[data.level];
@@ -441,6 +466,8 @@ export function HLSPlayer(props: VideoProps) {
       hls.on(HlsClass.Events.ERROR, (_, data) => {
         if (!data.fatal || hlsRef.current !== hls) return;
         if (data.type === HlsClass.ErrorTypes.NETWORK_ERROR) {
+          // Tells usePlaybackSession its sid may have been rejected.
+          setStatus(PlayerStatus.ERROR);
           if (retry) clearTimeout(retry);
           retry = setTimeout(() => {
             retry = null;
@@ -473,9 +500,6 @@ export function HLSPlayer(props: VideoProps) {
           ? Math.min(startTime, Math.max(0, video.duration - 0.1))
           : startTime;
       };
-      const onCanPlay = () => {
-        video.play();
-      };
       let retry: ReturnType<typeof setTimeout> | null = null;
       const onError = () => {
         if (retry) clearTimeout(retry);
@@ -486,12 +510,10 @@ export function HLSPlayer(props: VideoProps) {
         }, 2000);
       };
       video.addEventListener("loadedmetadata", onLoadedMetadata);
-      video.addEventListener("canplay", onCanPlay);
       video.addEventListener("error", onError);
       return () => {
         if (retry) clearTimeout(retry);
         video.removeEventListener("loadedmetadata", onLoadedMetadata);
-        video.removeEventListener("canplay", onCanPlay);
         video.removeEventListener("error", onError);
       };
     };

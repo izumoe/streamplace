@@ -17,7 +17,6 @@ import {
   SheetTrigger,
 } from "@/components/ui/sheet";
 import { useFullscreen } from "@/contexts/fullscreen-context";
-import { useActorLookup } from "@/hooks/actor-lookup";
 import useAvatars from "@/hooks/use-avatars";
 import { useBio } from "@/hooks/use-bio";
 import { useLivenessState } from "@/hooks/use-liveness-state";
@@ -25,8 +24,17 @@ import { useLivestreamStore } from "@/hooks/use-livestream-store";
 import { useStreamAvatar } from "@/hooks/use-stream-avatar";
 import { useStreamplaceUrl } from "@/lib/store/hooks";
 import type { LivestreamStore } from "@streamplace/core";
-import { formatHandle, formatHandleWithAt } from "@streamplace/core";
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import {
+  formatHandle,
+  formatHandleWithAt,
+  useActorLookup,
+} from "@streamplace/core";
+import {
+  createFileRoute,
+  Link,
+  notFound,
+  useNavigate,
+} from "@tanstack/react-router";
 import {
   ExternalLink,
   House,
@@ -47,13 +55,17 @@ import {
 import { StreamAvatar } from "../../components/stream/stream-avatar";
 
 export const Route = createFileRoute("/$user/")({
+  beforeLoad: ({ params }) => {
+    if (!/[.:]/.test(params.user)) throw notFound();
+  },
   component: StreamPage,
 });
 
 function StreamPage() {
   const { t } = useTranslation("common");
   const { user } = Route.useParams();
-  const actor = useActorLookup(user);
+  const nodeUrl = useStreamplaceUrl();
+  const actor = useActorLookup(user, nodeUrl);
   const actorFound = actor.status === "found";
   const { store, ready } = useLivestreamStore(user, actorFound);
 
@@ -262,6 +274,7 @@ function StreamBody({
           <VideoSection
             store={store}
             user={user}
+            did={did}
             liveness={liveness}
             overlay={
               (!chatOpen || fullscreen) && (
@@ -278,6 +291,7 @@ function StreamBody({
               <StreamInfo
                 store={store}
                 user={user}
+                did={did}
                 liveness={liveness}
                 chatOpen={chatOpen}
                 onToggleChat={toggleChat}

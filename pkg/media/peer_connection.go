@@ -31,7 +31,11 @@ func (mm *MediaManager) NewPeerConnection(ctx context.Context, user string) (rtc
 	if err != nil {
 		return nil, err
 	}
-	pionpc, err := mm.webrtcAPI.NewPeerConnection(mm.webrtcConfig)
+	cfg, err := NewWebRTCConfig(mm.webrtcConfig)
+	if err != nil {
+		return nil, err
+	}
+	pionpc, err := mm.webrtcAPI.NewPeerConnection(cfg)
 	if err != nil {
 		return nil, err
 	}

@@ -21,6 +21,7 @@ import (
 	"github.com/streamplace/oatproxy/pkg/oatproxy"
 	"stream.place/streamplace/pkg/appbsky"
 	"stream.place/streamplace/pkg/atproto"
+	"stream.place/streamplace/pkg/atproto/oauthscope"
 	"stream.place/streamplace/pkg/comatproto"
 	"stream.place/streamplace/pkg/log"
 	"stream.place/streamplace/pkg/media"
@@ -607,7 +608,7 @@ func (s *Server) handlePlaceStreamLiveStartLivestream(ctx context.Context, body 
 	if livestream.Thumb == nil {
 		// Upload the user's current thumbnail to their PDS as the livestream image.
 		var thumb *glex.Blob
-		thumbData, err := os.ReadFile(s.cli.ThumbnailFilePath(session.DID))
+		thumbData, err := os.ReadFile(s.cli.LatestThumbnailFilePath(session.DID))
 		if err != nil {
 			log.Error(ctx, "failed to read thumbnail file", "err", err)
 		} else {
@@ -639,7 +640,7 @@ func (s *Server) handlePlaceStreamLiveStartLivestream(ctx context.Context, body 
 	}
 
 	createPost := body.CreateBlueskyPost == nil || *body.CreateBlueskyPost
-	if createPost && !session.HasScope(atproto.ScopeBskyPostCreate) {
+	if createPost && !oauthscope.SessionGrants(session.GrantedScope(), atproto.ScopeBskyPostCreate) {
 		log.Debug(ctx, "session was not granted Bluesky post permissions, skipping go-live post", "did", session.DID)
 		createPost = false
 	}

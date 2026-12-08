@@ -92,6 +92,8 @@ type CLI struct {
 	ACMEEmail                   string
 	ACMECA                      string
 	ACMEDomains                 []string
+	ACMEKeyType                 string
+	StrictPQTLS                 bool
 	PKCS11ModulePath            string
 	PKCS11Pin                   string
 	PKCS11TokenSlot             string
@@ -156,6 +158,8 @@ type CLI struct {
 	WebsocketURL                string
 	MoqAddr                     string
 	MoqURL                      string
+	MoqMaxTracks                int
+	MoqMaxGroupMB               int
 	MoqRelayURL                 string
 	MoqStatsURLs                []string
 	MoqStatsTier                string
@@ -202,6 +206,7 @@ type CLI struct {
 	SweepInterval               time.Duration
 	SweepBootDelay              time.Duration
 	DeepenRate                  int
+	IndexDepth                  int
 	FirehoseReplayWindow        time.Duration
 	IndexDBConnections          int
 }
@@ -404,6 +409,20 @@ func (cli *CLI) NewCommand(name string) *urfavecli.Command {
 					return nil
 				},
 				Sources: urfavecli.EnvVars("SP_ACME_DOMAINS"),
+			},
+			&urfavecli.StringFlag{
+				Name:        "acme-key-type",
+				Usage:       `Private key type for ACME certificates: "p256", "p384", or "rsa4096" (default: p384)`,
+				Value:       "p384",
+				Destination: &cli.ACMEKeyType,
+				Sources:     urfavecli.EnvVars("SP_ACME_KEY_TYPE"),
+			},
+			&urfavecli.BoolFlag{
+				Name:        "strict-pq-tls",
+				Usage:       "require post-quantum or P-384/P-521 TLS and WebRTC DTLS key exchanges, rejecting bare X25519 and P-256 peers",
+				Value:       false,
+				Destination: &cli.StrictPQTLS,
+				Sources:     urfavecli.EnvVars("SP_STRICT_PQ_TLS"),
 			},
 			&urfavecli.StringFlag{
 				Name:        "signing-key",
@@ -994,6 +1013,13 @@ func (cli *CLI) NewCommand(name string) *urfavecli.Command {
 				Sources:     urfavecli.EnvVars("SP_DEEPEN_RATE"),
 			},
 			&urfavecli.IntFlag{
+				Name:        "index-depth",
+				Usage:       "how many hops out from this node's logged-in, syndicated and own accounts to backfill. Accounts further out are still indexed from the live firehose but never backfilled, swept or deepened; 0 backfills everyone the node meets",
+				Value:       0,
+				Destination: &cli.IndexDepth,
+				Sources:     urfavecli.EnvVars("SP_INDEX_DEPTH"),
+			},
+			&urfavecli.IntFlag{
 				Name:        "index-db-connections",
 				Usage:       "how many sqlite connections the index database pool holds. More than one lets reads run beside a reindex under WAL; 1 restores the old slower-but-safer single-connection arrangement; 0 for the default",
 				Value:       DefaultIndexDBConnections,
@@ -1115,7 +1141,7 @@ func (cli *CLI) NewCommand(name string) *urfavecli.Command {
 			},
 			&urfavecli.StringSliceFlag{
 				Name:        "moq-session-trusted-proxies",
-				Usage:       "proxy CIDRs allowed to supply X-Forwarded-For for MoQ session limits; empty trusts only the TCP peer",
+				Usage:       "proxy CIDRs allowed to supply X-Forwarded-For for client IPs and MoQ session limits; when empty, trusts loopback and private networks only if --behind-https-proxy is set",
 				Destination: &cli.MoqSessionTrustedProxies,
 				Sources:     urfavecli.EnvVars("SP_MOQ_SESSION_TRUSTED_PROXIES"),
 			},
@@ -1124,6 +1150,20 @@ func (cli *CLI) NewCommand(name string) *urfavecli.Command {
 				Usage:       "override the moqt:// url peers use to reach this node's Media over QUIC listener (default: server-host on moq-addr's port)",
 				Destination: &cli.MoqURL,
 				Sources:     urfavecli.EnvVars("SP_MOQ_URL"),
+			},
+			&urfavecli.IntFlag{
+				Name:        "moq-max-tracks",
+				Usage:       "most tracks a peer's Media over QUIC broadcast may list before this node drops it, bounding how many readers one stream can open; 0 disables the limit",
+				Value:       32,
+				Destination: &cli.MoqMaxTracks,
+				Sources:     urfavecli.EnvVars("SP_MOQ_MAX_TRACKS"),
+			},
+			&urfavecli.IntFlag{
+				Name:        "moq-max-group-mb",
+				Usage:       "largest Media over QUIC group (one track's segment for one GoP) this node buffers from a peer before verifying it, in MiB; 0 disables the limit",
+				Value:       16,
+				Destination: &cli.MoqMaxGroupMB,
+				Sources:     urfavecli.EnvVars("SP_MOQ_MAX_GROUP_MB"),
 			},
 			&urfavecli.BoolFlag{
 				Name:        "behind-https-proxy",
@@ -1434,9 +1474,16 @@ func (cli *CLI) ParseSigningKey() (*rsa.PrivateKey, error) {
 	if block == nil {
 		return nil, fmt.Errorf("no RSA key found in signing key")
 	}
-	key, err := x509.ParsePKCS1PrivateKey(block.Bytes)
+	if key, err := x509.ParsePKCS1PrivateKey(block.Bytes); err == nil {
+		return key, nil
+	}
+	parsed, err := x509.ParsePKCS8PrivateKey(block.Bytes)
 	if err != nil {
 		return nil, err
+	}
+	key, ok := parsed.(*rsa.PrivateKey)
+	if !ok {
+		return nil, fmt.Errorf("expected RSA signing key, got %T", parsed)
 	}
 	return key, nil
 }
@@ -1786,17 +1833,28 @@ func (cli *CLI) SegmentFileCreate(user string, aqt aqtime.AQTime, ext string) (*
 }
 
 // ThumbnailFilePath returns the path to a user's current thumbnail. There is a
-// single, continually-overwritten thumbnail per user. The user is a DID
-// (e.g. did:plc:...); DataFilePath strips the colons so the filename is safe on
-// Windows.
-func (cli *CLI) ThumbnailFilePath(user string) string {
+// single, continually-overwritten thumbnail per user, and a separate one for
+// pre-live frames, which only the streamer's own go-live may use. The user is a
+// DID (e.g. did:plc:...); DataFilePath strips the colons so the filename is
+// safe on Windows.
+func (cli *CLI) ThumbnailFilePath(user string, published bool) string {
+	if !published {
+		return cli.DataFilePath([]string{ThumbnailsDir, "prelive", fmt.Sprintf("%s.jpg", user)})
+	}
 	return cli.DataFilePath([]string{ThumbnailsDir, fmt.Sprintf("%s.jpg", user)})
+}
+
+// LatestThumbnailFilePath is the user's newest thumbnail, pre-live or public.
+func (cli *CLI) LatestThumbnailFilePath(user string) string {
+	pre, okPre := cli.ThumbnailModTime(user, false)
+	pub, okPub := cli.ThumbnailModTime(user, true)
+	return cli.ThumbnailFilePath(user, okPub && (!okPre || pub.After(pre)))
 }
 
 // ThumbnailModTime returns the modification time of a user's thumbnail and
 // whether it exists. The mod time doubles as a "last seen live" signal.
-func (cli *CLI) ThumbnailModTime(user string) (time.Time, bool) {
-	fi, err := os.Stat(cli.ThumbnailFilePath(user))
+func (cli *CLI) ThumbnailModTime(user string, published bool) (time.Time, bool) {
+	fi, err := os.Stat(cli.ThumbnailFilePath(user, published))
 	if err != nil {
 		return time.Time{}, false
 	}
@@ -1806,8 +1864,8 @@ func (cli *CLI) ThumbnailModTime(user string) (time.Time, bool) {
 // ThumbnailWrite atomically (re)writes a user's thumbnail. The image is written
 // to a temp file via the supplied function and renamed into place, so readers
 // (and PDS uploads) never observe a half-written thumbnail.
-func (cli *CLI) ThumbnailWrite(user string, write func(io.Writer) error) error {
-	final := cli.ThumbnailFilePath(user)
+func (cli *CLI) ThumbnailWrite(user string, published bool, write func(io.Writer) error) error {
+	final := cli.ThumbnailFilePath(user, published)
 	dir := filepath.Dir(final)
 	if err := os.MkdirAll(dir, os.ModePerm); err != nil {
 		return fmt.Errorf("error creating thumbnail dir %s: %w", dir, err)

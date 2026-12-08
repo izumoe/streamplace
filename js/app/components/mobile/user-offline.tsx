@@ -21,6 +21,7 @@ import { Platform, Pressable, useWindowDimensions } from "react-native";
 import { useStore } from "../../store";
 import FollowButton from "../follow-button";
 import { DesktopUi } from "./desktop-ui";
+import { SyndicateButton } from "./syndicate-button";
 
 const { bg, borders, flex, gap, h, layout, mt, position, px, py, r, text, w } =
   zero;
@@ -234,6 +235,7 @@ export const UserOffline = memo(() => {
                 }}
               />
             </Text>
+            <SyndicateButton did={profile.did} />
           </View>
         </View>
       </View>
@@ -369,6 +371,7 @@ export const UserOffline = memo(() => {
                   }}
                 />
               </Text>
+              <SyndicateButton did={profile.did} />
               <View style={[gap.all[1]]}>
                 {isLoadingRecommendation ? (
                   <Text style={[text.gray[300]]}>{t("loading")}</Text>

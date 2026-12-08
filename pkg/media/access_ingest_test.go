@@ -381,3 +381,25 @@ func TestCarriageRestrictionRejectsPendingDistribution(t *testing.T) {
 	require.ErrorContains(t, mm.distributeSegment(t.Context(), validated, segment, playable), "does not syndicate")
 	require.Empty(t, mm.BufferedSegments(did))
 }
+
+func TestCarriageGrantControlsSegmentValidationAndDistribution(t *testing.T) {
+	did, segment := workerSourceForTest(t, "h264-opus-frag.mp4")
+	mm, controller := publisherAccessForTest(t, did)
+	require.False(t, mm.ShouldSyndicate(did))
+	_, _, err := mm.validateSource(t.Context(), segment, false, did)
+	require.ErrorContains(t, err, "does not syndicate")
+
+	allow, err := controller.Create(t.Context(), did, access.Syndicate, access.Allow, "", nil)
+	require.NoError(t, err)
+	require.True(t, mm.ShouldSyndicate(did))
+	validated, playable, err := mm.validateSource(t.Context(), segment, false, did)
+	require.NoError(t, err)
+	require.NoError(t, mm.distributeSegment(t.Context(), validated, segment, playable))
+	require.Len(t, mm.BufferedSegments(did), 1)
+
+	require.NoError(t, controller.Delete(t.Context(), allow.ID))
+	require.False(t, mm.ShouldSyndicate(did))
+	_, _, err = mm.validateSource(t.Context(), segment, false, did)
+	require.ErrorContains(t, err, "does not syndicate")
+	require.ErrorContains(t, mm.distributeSegment(t.Context(), validated, segment, playable), "does not syndicate")
+}

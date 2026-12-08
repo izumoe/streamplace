@@ -1235,6 +1235,9 @@
                         },
                         {
                           "const": "StreamUnavailable"
+                        },
+                        {
+                          "const": "PlaybackStartedElsewhere"
                         }
                       ]
                     },
@@ -1311,6 +1314,9 @@
                         },
                         {
                           "const": "SegmentNotFound"
+                        },
+                        {
+                          "const": "PlaybackStartedElsewhere"
                         }
                       ]
                     },
@@ -1358,10 +1364,10 @@
             "name": "sid",
             "in": "query",
             "required": false,
-            "description": "Opaque playback session identifier, propagated from the media playlist that referenced this segment. Logged for view-count correlation; not used for access control.",
+            "description": "The playback session from the media playlist that referenced this segment; required on this route, and it gates pre-live segments.",
             "schema": {
               "type": "string",
-              "description": "Opaque playback session identifier, propagated from the media playlist that referenced this segment. Logged for view-count correlation; not used for access control."
+              "description": "The playback session from the media playlist that referenced this segment; required on this route, and it gates pre-live segments."
             }
           }
         ]
@@ -1413,7 +1419,7 @@
     },
     "/xrpc/place.stream.playback.getPlaybackSession": {
       "get": {
-        "summary": "Mint the caller's own playback session for their live stream. Every playback URL carries a signed session as `sid`; the anonymous one a playlist hands out opens published streams only, while the owner session this returns also opens the caller's unpublished (pre-live) stream to their own player. Requires an authenticated session; the result is bound to the caller's DID. Pass it as `sid` on getLivePlaylist.",
+        "summary": "Mint the caller's own playback session for their live stream. Every playback URL carries a signed session as `sid`; the anonymous one a playlist hands out opens published streams only, while the owner session this returns also opens the caller's unpublished (pre-live) stream to their own player. Requires an authenticated session; the result is bound to the caller's DID and network address, opens the pre-live stream only from that address and never to a page on another site, and is never renewed. A pre-live stream plays to one owner session at a time: the newest one used takes over, and older ones get PlaybackStartedElsewhere. Pass it as `sid` on getLivePlaylist or whep.",
         "operationId": "place.stream.playback.getPlaybackSession",
         "tags": ["place.stream.playback"],
         "responses": {
@@ -1430,7 +1436,7 @@
                     },
                     "expiresAt": {
                       "type": "string",
-                      "description": "When the session stops opening the stream unless renewed; fetch a new one before then.",
+                      "description": "When the session stops opening the stream; it is not renewed, so fetch a new one before then (or when the client's address changes).",
                       "format": "date-time"
                     }
                   },
@@ -1619,6 +1625,174 @@
         ]
       }
     },
+    "/xrpc/place.stream.playback.getVideoStoryboard": {
+      "get": {
+        "summary": "Get a video's seek-preview storyboard: JPEG sprite sheets of frames taken every `interval` seconds, each a `cols` x `rows` grid of `width` x `height` tiles filled left to right, top to bottom. The frame for playback time t is index clamp(floor((t + offsetMs / 1000) / interval), 0, count - 1). A video without one yet answers StoryboardNotFound and has one generated.",
+        "operationId": "place.stream.playback.getVideoStoryboard",
+        "tags": ["place.stream.playback"],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "interval": {
+                      "type": "integer",
+                      "description": "Seconds between consecutive frames.",
+                      "minimum": 1
+                    },
+                    "offsetMs": {
+                      "type": "integer",
+                      "description": "Where the video's playback time 0 falls on the storyboard's timeline; nonzero for a clip.",
+                      "minimum": 0
+                    },
+                    "width": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "height": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "cols": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "rows": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "count": {
+                      "type": "integer",
+                      "description": "Frames across all sheets.",
+                      "minimum": 1
+                    },
+                    "sheets": {
+                      "type": "array",
+                      "description": "Sprite sheet URLs in order, relative to this node unless absolute.",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "interval",
+                    "offsetMs",
+                    "width",
+                    "height",
+                    "cols",
+                    "rows",
+                    "count",
+                    "sheets"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["error", "message"],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "oneOf": [
+                        {
+                          "const": "StoryboardNotFound"
+                        }
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "uri",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uri"
+            }
+          }
+        ]
+      }
+    },
+    "/xrpc/place.stream.playback.getVideoStoryboardSheet": {
+      "get": {
+        "summary": "Fetch one JPEG sprite sheet of a content blob's storyboard, as listed by getVideoStoryboard. Content-addressed by the blob's CID, so it is cacheable forever.",
+        "operationId": "place.stream.playback.getVideoStoryboardSheet",
+        "tags": ["place.stream.playback"],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "image/jpeg": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["error", "message"],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "oneOf": [
+                        {
+                          "const": "StoryboardNotFound"
+                        }
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "cid",
+            "in": "query",
+            "required": true,
+            "description": "BLAKE-3 BDASL CID of the video's content blob.",
+            "schema": {
+              "type": "string",
+              "description": "BLAKE-3 BDASL CID of the video's content blob."
+            }
+          },
+          {
+            "name": "sheet",
+            "in": "query",
+            "required": true,
+            "description": "Zero-based sheet index.",
+            "schema": {
+              "type": "integer",
+              "description": "Zero-based sheet index.",
+              "minimum": 0
+            }
+          }
+        ]
+      }
+    },
     "/xrpc/place.stream.playback.whep": {
       "post": {
         "summary": "Play a stream over WebRTC using WHEP.",
@@ -1646,6 +1820,9 @@
                       "oneOf": [
                         {
                           "const": "Unauthorized"
+                        },
+                        {
+                          "const": "PlaybackStartedElsewhere"
                         }
                       ]
                     },
@@ -1677,6 +1854,16 @@
             "schema": {
               "type": "string",
               "description": "The rendition of the stream to play."
+            }
+          },
+          {
+            "name": "sid",
+            "in": "query",
+            "required": false,
+            "description": "The streamer's own playback session (getPlaybackSession), which opens their pre-live stream.",
+            "schema": {
+              "type": "string",
+              "description": "The streamer's own playback session (getPlaybackSession), which opens their pre-live stream."
             }
           }
         ],
@@ -4068,6 +4255,7 @@
     },
     "/xrpc/place.stream.game.getGame": {
       "get": {
+        "summary": "Get a game from the configured catalog by slug or AT URI. Provide exactly one.",
         "operationId": "place.stream.game.getGame",
         "tags": ["place.stream.game"],
         "responses": {
@@ -4108,10 +4296,18 @@
           {
             "name": "uri",
             "in": "query",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string",
               "format": "uri"
+            }
+          },
+          {
+            "name": "slug",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ]
@@ -4194,6 +4390,17 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "types",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
           }
         ]
       }
@@ -4261,6 +4468,129 @@
                   },
                   "required": ["broadcaster"]
                 }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/xrpc/place.stream.broadcast.getSyndication": {
+      "get": {
+        "summary": "Get whether this node syncs an account. Requires admin authorization.",
+        "operationId": "place.stream.broadcast.getSyndication",
+        "tags": ["place.stream.broadcast"],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/place.stream.broadcast.defs_syndicationState"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["error", "message"],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "oneOf": [
+                        {
+                          "const": "Unauthorized"
+                        },
+                        {
+                          "const": "RepoNotFound"
+                        }
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "repo",
+            "in": "query",
+            "required": true,
+            "description": "Handle or DID of the account.",
+            "schema": {
+              "type": "string",
+              "description": "Handle or DID of the account.",
+              "format": "at-identifier"
+            }
+          }
+        ]
+      }
+    },
+    "/xrpc/place.stream.broadcast.syndicate": {
+      "post": {
+        "summary": "Syndicate an account on this node: rebroadcast its livestreams and sync all of its data. Requires admin authorization.",
+        "operationId": "place.stream.broadcast.syndicate",
+        "tags": ["place.stream.broadcast"],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/place.stream.broadcast.defs_syndicationState"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["error", "message"],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "oneOf": [
+                        {
+                          "const": "Unauthorized"
+                        },
+                        {
+                          "const": "RepoNotFound"
+                        }
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "repo": {
+                    "type": "string",
+                    "description": "Handle or DID of the account to syndicate.",
+                    "format": "at-identifier"
+                  }
+                },
+                "required": ["repo"]
               }
             }
           }
@@ -6728,6 +7058,68 @@
         ]
       }
     },
+    "/xrpc/com.atproto.identity.resolveIdentity": {
+      "get": {
+        "summary": "Resolves an identity (DID or Handle) to a full identity (DID document and verified handle).",
+        "operationId": "com.atproto.identity.resolveIdentity",
+        "tags": ["com.atproto.identity"],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/com.atproto.identity.defs_identityInfo"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["error", "message"],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "oneOf": [
+                        {
+                          "const": "HandleNotFound"
+                        },
+                        {
+                          "const": "DidNotFound"
+                        },
+                        {
+                          "const": "DidDeactivated"
+                        }
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "identifier",
+            "in": "query",
+            "required": true,
+            "description": "Handle or DID to resolve.",
+            "schema": {
+              "type": "string",
+              "description": "Handle or DID to resolve.",
+              "format": "at-identifier"
+            }
+          }
+        ]
+      }
+    },
     "/xrpc/com.atproto.identity.updateHandle": {
       "post": {
         "summary": "Updates the current account's handle. Verifies handle validity, and updates did:plc document if necessary. Implemented by PDS, and requires auth.",
@@ -8307,6 +8699,29 @@
           }
         },
         "required": ["uri", "name"]
+      },
+      "place.stream.broadcast.defs_syndicationState": {
+        "type": "object",
+        "description": "Whether this node indexes an account, and whether an admin has syndicated it.",
+        "properties": {
+          "did": {
+            "type": "string",
+            "format": "did"
+          },
+          "handle": {
+            "type": "string",
+            "format": "handle"
+          },
+          "syncing": {
+            "type": "boolean",
+            "description": "True when this node backfills the account's repo rather than only indexing its live firehose events."
+          },
+          "syndicated": {
+            "type": "boolean",
+            "description": "True when an admin has syndicated the account on this node."
+          }
+        },
+        "required": ["did", "syncing", "syndicated"]
       },
       "place.stream.branding.getBranding_brandingAsset": {
         "type": "object",

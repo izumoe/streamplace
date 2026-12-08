@@ -75,7 +75,7 @@ func hashAndBuildFragmentMetafile(ctx context.Context, store blob.Store, keys []
 
 	var obsErr error
 	for ev := range eventCh {
-		if e := mb.Observe(ev); e != nil && obsErr == nil {
+		if e := mb.Observe(ev, sortedTrackIDs(ev)); e != nil && obsErr == nil {
 			obsErr = e
 		}
 	}
@@ -92,8 +92,16 @@ func hashAndBuildFragmentMetafile(ctx context.Context, store blob.Store, keys []
 	muxlCID := hasher.CID()
 	size := counter.load()
 	meta := mb.Finalize(muxlCID, size)
-	// Unwrap groups tracks by presentation time. Its event order need not
-	// match the recorded bytes; native metafiles describe physical order.
+	if err := applyPhysicalMetafiles(meta, physicalMetafiles, size); err != nil {
+		return "", 0, nil, err
+	}
+	return muxlCID, size, meta, nil
+}
+
+// applyPhysicalMetafiles overwrites segment offsets and sizes using the physical
+// fragment order recorded by muxl metafiles (unwrap events arrive in
+// presentation order rather than byte order).
+func applyPhysicalMetafiles(meta *Metafile, physicalMetafiles []byte, size int64) error {
 	decoder := drisl.NewDecoder(bytes.NewReader(physicalMetafiles))
 	positions := make(map[string]int, len(meta.Tracks))
 	var offset int64
@@ -104,16 +112,16 @@ func hashAndBuildFragmentMetafile(ctx context.Context, store blob.Store, keys []
 		if err := decoder.Decode(&event); errors.Is(err, io.EOF) {
 			break
 		} else if err != nil {
-			return "", 0, nil, fmt.Errorf("decode physical metafile: %w", err)
+			return fmt.Errorf("decode physical metafile: %w", err)
 		}
 		if len(event.TrackByteSizes) != 1 {
-			return "", 0, nil, fmt.Errorf("physical metafile must describe one track, got %d", len(event.TrackByteSizes))
+			return fmt.Errorf("physical metafile must describe one track, got %d", len(event.TrackByteSizes))
 		}
 		for id, n := range event.TrackByteSizes {
 			track, ok := meta.Tracks[id]
 			i := positions[id]
 			if !ok || i >= len(track.Segments) || n == 0 || n > uint64(size-offset) {
-				return "", 0, nil, fmt.Errorf("physical metafile for track %s does not match archive at offset %d", id, offset)
+				return fmt.Errorf("physical metafile for track %s does not match archive at offset %d", id, offset)
 			}
 			track.Segments[i].Offset = offset
 			track.Segments[i].Size = int64(n)
@@ -122,14 +130,14 @@ func hashAndBuildFragmentMetafile(ctx context.Context, store blob.Store, keys []
 		}
 	}
 	if offset != size {
-		return "", 0, nil, fmt.Errorf("physical metafiles describe %d bytes, archive contains %d", offset, size)
+		return fmt.Errorf("physical metafiles describe %d bytes, archive contains %d", offset, size)
 	}
 	for id, track := range meta.Tracks {
 		if positions[id] != len(track.Segments) {
-			return "", 0, nil, fmt.Errorf("physical metafiles describe %d fragments for track %s, archive contains %d", positions[id], id, len(track.Segments))
+			return fmt.Errorf("physical metafiles describe %d fragments for track %s, archive contains %d", positions[id], id, len(track.Segments))
 		}
 	}
-	return muxlCID, size, meta, nil
+	return nil
 }
 
 // synthFlatHeaderForObjects emits the metafile stream for the canonical

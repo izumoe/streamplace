@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pion/webrtc/v4"
+	"github.com/pion/webrtc/v5"
 	dto "github.com/prometheus/client_model/go"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/goleak"
@@ -52,7 +52,7 @@ func TestWebRTCPlaybackStartsWithLatestCachedSegment(t *testing.T) {
 					received <- packet.Payload
 				}
 			})
-			answer, err := manager.WebRTCPlayback2(ctx, t.Name(), renditions.AudioRendition.Name, receiver.LocalDescription(), "")
+			answer, err := manager.WebRTCPlayback2(ctx, t.Name(), renditions.AudioRendition.Name, receiver.LocalDescription(), "", "")
 			require.NoError(t, err)
 			time.Sleep(delay)
 			require.NoError(t, receiver.SetRemoteDescription(*answer))
@@ -74,7 +74,7 @@ func TestWebRTCPlaybackCancelsPendingHandshake(t *testing.T) {
 	defer cancel()
 	receiver := createPlaybackReceiver(t, ctx, manager.webrtcAPI, renditions.AudioRendition.Name)
 	defer receiver.Close()
-	answer, err := manager.WebRTCPlayback2(ctx, t.Name(), renditions.AudioRendition.Name, receiver.LocalDescription(), "")
+	answer, err := manager.WebRTCPlayback2(ctx, t.Name(), renditions.AudioRendition.Name, receiver.LocalDescription(), "", "")
 	require.NoError(t, err)
 	require.NotNil(t, answer)
 	subscriptions := spmetrics.SegmentSubscriptionsOpen.WithLabelValues(t.Name(), WebRTCSourceRendition)
@@ -122,7 +122,7 @@ func TestWebRTCPlaybackPacesAfterUpstreamIdle(t *testing.T) {
 			}
 		}
 	})
-	answer, err := manager.WebRTCPlayback2(ctx, t.Name(), renditions.AudioRendition.Name, receiver.LocalDescription(), "")
+	answer, err := manager.WebRTCPlayback2(ctx, t.Name(), renditions.AudioRendition.Name, receiver.LocalDescription(), "", "")
 	require.NoError(t, err)
 	require.NoError(t, receiver.SetRemoteDescription(*answer))
 	readGoP := func() time.Duration {

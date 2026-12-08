@@ -43,6 +43,7 @@ func (a *StreamplaceAPI) chatRefresh(ctx context.Context, streamer string, revis
 		if filtered.Author.Handle == "" || filtered.Author.Handle == "handle.invalid" {
 			filtered.Author.Handle = a.ATSync.ResolveAuthorHandle(ctx, filtered.Author.Did)
 		}
+		a.ATSync.DecorateChatProfiles(ctx, filtered)
 		snapshot.Messages = append(snapshot.Messages, *filtered)
 	}
 	pin, err := a.Model.GetActivePinnedRecord(ctx, streamer)
@@ -74,6 +75,7 @@ func (a *StreamplaceAPI) chatRefresh(ctx context.Context, streamer string, revis
 	if view.Message.Author.Handle == "" || view.Message.Author.Handle == "handle.invalid" {
 		view.Message.Author.Handle = a.ATSync.ResolveAuthorHandle(ctx, view.Message.Author.Did)
 	}
+	a.ATSync.DecorateChatProfiles(ctx, view.Message)
 	if view.Record.PinnedBy == nil {
 		view.Record.PinnedBy = &streamer
 	}

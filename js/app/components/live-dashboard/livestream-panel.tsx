@@ -34,7 +34,11 @@ import {
   surfaces,
   textAlphas,
 } from "@streamplace/components/src/lib/theme/tokens";
-import { formatHandle } from "@streamplace/core";
+import {
+  formatHandle,
+  SCOPE_BSKY_POST_CREATE,
+  scopeGrants,
+} from "@streamplace/core";
 import { Image } from "expo-image";
 import { ChevronsUpDown, Globe, ImagePlus, Lock, X } from "lucide-react-native";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -49,10 +53,6 @@ import {
 import { useStore } from "store";
 import { useServerSettings, useUserProfile } from "store/hooks";
 import type { place } from "streamplace";
-import {
-  SCOPE_BSKY_POST_CREATE,
-  scopeGrants,
-} from "../../features/bluesky/scopes";
 import { useCaptureVideoFrame } from "../../hooks/useCaptureVideoFrame";
 import { useLiveUser } from "../../hooks/useLiveUser";
 import ActivityPicker from "../activity-picker";
@@ -838,6 +838,7 @@ function LivestreamPanel({ scrollable = true }: { scrollable?: boolean }) {
                     ]}
                   >
                     <Checkbox
+                      testID="live-create-bluesky-post"
                       checked={createPost && canPostToBluesky}
                       onCheckedChange={(checked) => setCreatePost(checked)}
                       disabled={!canPostToBluesky}

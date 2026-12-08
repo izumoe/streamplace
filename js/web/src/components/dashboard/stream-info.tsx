@@ -1,7 +1,11 @@
 import { CONTENT_WARNINGS } from "@/lib/content-warnings";
 import { useStore as useGlobalStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
-import type { LivestreamStore } from "@streamplace/core";
+import {
+  type LivestreamStore,
+  SCOPE_BSKY_POST_CREATE,
+  scopeGrants,
+} from "@streamplace/core";
 import {
   ChevronDown,
   ChevronLeft,
@@ -134,9 +138,7 @@ export function StreamInfoWidget({ store }: { store: LivestreamStore }) {
         });
         const info = response.ok ? await response.json() : null;
         if (info?.active && typeof info.scope === "string") {
-          allowed = info.scope
-            .split(" ")
-            .includes("repo?collection=app.bsky.feed.post&action=create");
+          allowed = scopeGrants(info.scope, SCOPE_BSKY_POST_CREATE);
         }
       } catch {
         // Older nodes may not expose introspection; the server still enforces permissions.
@@ -614,6 +616,7 @@ export function StreamInfoWidget({ store }: { store: LivestreamStore }) {
           <label className="flex cursor-pointer items-center gap-2">
             <input
               type="checkbox"
+              data-testid="live-create-bluesky-post"
               checked={createPost && !postingDenied}
               disabled={postingDenied || loading}
               aria-describedby={

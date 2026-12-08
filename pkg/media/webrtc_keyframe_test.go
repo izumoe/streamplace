@@ -2,14 +2,13 @@ package media
 
 import (
 	"context"
-	"net"
 	"testing"
 	"time"
 
 	"github.com/pion/logging"
 	"github.com/pion/rtcp"
-	"github.com/pion/webrtc/v4"
-	pionmedia "github.com/pion/webrtc/v4/pkg/media"
+	"github.com/pion/webrtc/v5"
+	pionmedia "github.com/pion/webrtc/v5/pkg/media"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/goleak"
 	"stream.place/streamplace/pkg/bus"
@@ -34,7 +33,7 @@ func TestWebRTCReceiverRequestsKeyframesOnSubsecondCadence(t *testing.T) {
 	settings.LoggerFactory = logging.NewDefaultLoggerFactory()
 	settings.SetIncludeLoopbackCandidate(true)
 	settings.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4})
-	settings.SetIPFilter(func(ip net.IP) bool { return ip.IsLoopback() })
+	settings.SetIPFilter(func(info webrtc.IPFilterInfo) bool { return info.IP.IsLoopback() })
 	webrtc.WithSettingEngine(settings)(api)
 	receiver, err := api.NewPeerConnection(webrtc.Configuration{})
 	require.NoError(t, err)

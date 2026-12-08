@@ -12,6 +12,23 @@ import { useStore } from "../../lib/store";
 import { getStreamplaceUrl } from "../../lib/streamplace-url";
 import { Player } from "../player/player";
 import { validateOfflineRecommendation } from "./offline-recommendation";
+import { SyndicateButton } from "./syndicate-button";
+
+function useIsLgViewport() {
+  const [isLg, setIsLg] = useState(() =>
+    typeof window !== "undefined"
+      ? window.matchMedia("(min-width: 1024px)").matches
+      : true,
+  );
+  useEffect(() => {
+    const mq = window.matchMedia("(min-width: 1024px)");
+    const update = () => setIsLg(mq.matches);
+    update();
+    mq.addEventListener("change", update);
+    return () => mq.removeEventListener("change", update);
+  }, []);
+  return isLg;
+}
 
 // Replaces the player when the stream is offline. Renders the
 // streamer's banner as a blurred background with an offline badge,
@@ -27,12 +44,16 @@ import { validateOfflineRecommendation } from "./offline-recommendation";
 export function PlayerOffline({
   store,
   user,
+  did,
 }: {
   store: LivestreamStore;
   user: string;
+  did?: string;
 }) {
   const { t } = useTranslation("common");
+  const isLg = useIsLgViewport();
   const profile = useZustandStore(store, (s) => s.profile);
+  const targetDid = profile?.did ?? did;
   // Subscribe to the app's agent fields so the effect re-runs when
   // loadOAuthClient finishes setting up the anon (or authed) agent.
   // Without this, a fast-firing WebSocket profile delivery can race
@@ -161,6 +182,7 @@ export function PlayerOffline({
                 </p>
               </div>
             )}
+            {!isLg && targetDid && <SyndicateButton did={targetDid} />}
           </div>
         </div>
 
@@ -192,6 +214,7 @@ export function PlayerOffline({
                 </p>
               </div>
             )}
+            {isLg && targetDid && <SyndicateButton did={targetDid} />}
           </div>
 
           {validatedRecommendation ? (

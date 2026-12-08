@@ -1,4 +1,4 @@
-import { act, useState } from "react";
+import { act, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FullscreenProvider } from "../../contexts/fullscreen-context";
@@ -9,35 +9,38 @@ vi.mock("react-i18next", () => ({
 }));
 
 function CanvasControls() {
+  const containerRef = useRef<HTMLDivElement>(null);
   const [playing, setPlaying] = useState(true);
   const [muted, setMuted] = useState(true);
   const [volume, setVolume] = useState(1);
   return (
     <FullscreenProvider>
-      <PlayerControls
-        videoRef={{ current: null }}
-        containerRef={{ current: null }}
-        isLive
-        showControls
-        bigPlay={false}
-        qualities={[]}
-        currentQuality={-1}
-        onQualityChange={() => {}}
-        useWebRTC
-        onUseWebRTCChange={() => {}}
-        showStats={false}
-        onShowStatsChange={() => {}}
-        showDanmu={false}
-        onShowDanmuChange={() => {}}
-        playback={{
-          playing,
-          muted,
-          volume,
-          togglePlay: () => setPlaying((value) => !value),
-          toggleMute: () => setMuted((value) => !value),
-          setVolume,
-        }}
-      />
+      <div ref={containerRef} data-player-shortcuts="">
+        <PlayerControls
+          videoRef={{ current: null }}
+          containerRef={containerRef}
+          isLive
+          showControls
+          bigPlay={false}
+          qualities={[]}
+          currentQuality={-1}
+          onQualityChange={() => {}}
+          useWebRTC
+          onUseWebRTCChange={() => {}}
+          showStats={false}
+          onShowStatsChange={() => {}}
+          showDanmu={false}
+          onShowDanmuChange={() => {}}
+          playback={{
+            playing,
+            muted,
+            volume,
+            togglePlay: () => setPlaying((value) => !value),
+            toggleMute: () => setMuted((value) => !value),
+            setVolume,
+          }}
+        />
+      </div>
     </FullscreenProvider>
   );
 }

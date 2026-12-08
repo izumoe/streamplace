@@ -532,8 +532,16 @@ describe("node chat policy refresh", () => {
       ...initial,
       replyToMessage: initial.chat[0],
       pinnedComment: {
+        uri: "at://did:plc:streamer/place.stream.chat.pinnedRecord/1" as const,
+        cid: "pin-cid",
+        indexedAt: initial.chat[0].indexedAt,
+        record: {
+          $type: "place.stream.chat.pinnedRecord" as const,
+          pinnedMessage: initial.chat[0].uri,
+          createdAt: initial.chat[0].record.createdAt,
+        },
         message: initial.chat[0],
-      } as LivestreamState["pinnedComment"],
+      },
     };
     const refreshed = handleWebSocketMessages(cached, [
       {

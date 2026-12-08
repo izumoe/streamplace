@@ -43,6 +43,7 @@ let root: Root;
 let container: HTMLDivElement;
 let origin: string;
 let liveManifest = false;
+let forcedStatus: number | null = null;
 
 beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -79,8 +80,14 @@ beforeEach(async () => {
   vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
   vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
   liveManifest = false;
+  forcedStatus = null;
   server = createServer((request, response) => {
     response.setHeader("Access-Control-Allow-Origin", "*");
+    if (forcedStatus !== null) {
+      response.statusCode = forcedStatus;
+      response.end("forced test error");
+      return;
+    }
     response.setHeader("Content-Type", "application/vnd.apple.mpegurl");
     const url = new URL(request.url!, `http://${request.headers.host}`);
     if (url.searchParams.has("track")) {
@@ -179,3 +186,35 @@ it("reports distance to the HLS live edge rather than distance to its delayed sy
     .toBeGreaterThanOrEqual(5);
   expect(stats?.playbackDelayMs).toBe(10_000);
 });
+
+it.each([
+  { status: 409, expected: "elsewhere" },
+  { status: 403, expected: "invalid" },
+  { status: 400, expected: "invalid" },
+  { status: 404, expected: "not-live" },
+])(
+  "dispatches fatal manifest HTTP $status via LoaderResponse.code",
+  async ({ status, expected }) => {
+    forcedStatus = status;
+    let seen = "";
+    await act(async () =>
+      root.render(
+        <HLSPlayer
+          active
+          videoRef={{ current: document.createElement("video") }}
+          src={`${origin}/xrpc/place.stream.playback.getLivePlaylist?streamer=did:plc:streamer&sid=tok`}
+          onPlaybackElsewhere={() => {
+            seen = "elsewhere";
+          }}
+          onInvalidSession={() => {
+            seen = "invalid";
+          }}
+          onError={(msg) => {
+            if (msg === "player-error-stream-not-live") seen = "not-live";
+          }}
+        />,
+      ),
+    );
+    await expect.poll(() => seen, { timeout: 3000 }).toBe(expected);
+  },
+);

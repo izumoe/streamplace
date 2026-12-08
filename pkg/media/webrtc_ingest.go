@@ -9,7 +9,7 @@ import (
 	"github.com/go-gst/go-gst/pkg/gst"
 	app "github.com/go-gst/go-gst/pkg/gstapp"
 	"github.com/google/uuid"
-	"github.com/pion/webrtc/v4"
+	"github.com/pion/webrtc/v5"
 	"stream.place/streamplace/pkg/gstpipeline"
 	"stream.place/streamplace/pkg/log"
 	"stream.place/streamplace/pkg/rtcrec"
@@ -213,7 +213,10 @@ func (mm *MediaManager) webRTCIngestPipeline(ctx context.Context, cancel context
 		peerConnection.OnTrack(func(track rtcrec.TrackRemote, _ rtcrec.RTPReceiver) {
 			log.Warn(ctx, "OnTrack", "kind", track.Kind())
 			if track.Kind() == webrtc.RTPCodecTypeVideo {
-				codecName := strings.Split(track.Codec().MimeType, "/")[1]
+				codecName := "h264"
+				if _, sub, ok := strings.Cut(track.Codec().MimeType, "/"); ok {
+					codecName = sub
+				}
 				log.Log(ctx, "Track has started", "payloadType", track.PayloadType(), "codecName", codecName)
 
 				// appSrc := pipelineForCodec(track, codecName)
@@ -255,8 +258,10 @@ func (mm *MediaManager) webRTCIngestPipeline(ctx context.Context, cancel context
 				}
 			}
 			if track.Kind() == webrtc.RTPCodecTypeAudio {
-
-				codecName := strings.Split(track.Codec().MimeType, "/")[1]
+				codecName := "opus"
+				if _, sub, ok := strings.Cut(track.Codec().MimeType, "/"); ok {
+					codecName = sub
+				}
 				log.Log(ctx, "Track has started", "payloadType", track.PayloadType(), "codecName", codecName)
 
 				buf := make([]byte, 1400)

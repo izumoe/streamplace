@@ -38,6 +38,8 @@ export type HLSPlayerProps = {
   onCurrentQualityChange?: (index: number) => void;
   /** Called roughly once per second with a stats snapshot. */
   onStatsChange?: (stats: PlayerStats) => void;
+  onPlaybackElsewhere?: () => void;
+  onInvalidSession?: () => void;
 };
 
 const VOD_HLS_SETTINGS: Partial<HlsConfig> = {
@@ -82,6 +84,8 @@ export function HLSPlayer({
   onQualitiesChange,
   onCurrentQualityChange,
   onStatsChange,
+  onPlaybackElsewhere,
+  onInvalidSession,
 }: HLSPlayerProps & {
   /** Imperative handle so the chrome can set quality. */
   ref?: RefObject<PlayerBackendHandle | null>;
@@ -92,7 +96,11 @@ export function HLSPlayer({
   // call the latest onStatsChange without re-creating the interval on
   // every parent render.
   const onStatsChangeRef = useRef(onStatsChange);
+  const onPlaybackElsewhereRef = useRef(onPlaybackElsewhere);
+  const onInvalidSessionRef = useRef(onInvalidSession);
   onStatsChangeRef.current = onStatsChange;
+  onPlaybackElsewhereRef.current = onPlaybackElsewhere;
+  onInvalidSessionRef.current = onInvalidSession;
 
   useImperativeHandle(
     ref ?? { current: null },
@@ -154,7 +162,17 @@ export function HLSPlayer({
 
       hls.on(Hls.Events.ERROR, (_event, data) => {
         if (!data.fatal) return;
-        const status = (data.response as Response | undefined)?.status;
+        const status = data.response?.code;
+        if (status === 409) {
+          onPlaybackElsewhereRef.current?.();
+          hls.stopLoad();
+          return;
+        }
+        if ((status === 400 || status === 403) && onInvalidSessionRef.current) {
+          onInvalidSessionRef.current();
+          hls.stopLoad();
+          return;
+        }
         if (status === 404) {
           onError?.(t("player-error-stream-not-live"));
           hls.stopLoad();
@@ -311,10 +329,14 @@ function buildQualities(
       };
     }),
   );
-  const explicit = labels.map((label, index) => ({
-    index,
-    label,
-  }));
+  const explicit = labels.map((label, index) => {
+    const frameRate = levels[index]?.frameRate;
+    return {
+      index,
+      label,
+      ...(frameRate ? { frameRate } : {}),
+    };
+  });
   // "Auto" maps to hls.js currentLevel = -1.
   return [{ index: -1, label: t("player-quality-auto") }, ...explicit];
 }

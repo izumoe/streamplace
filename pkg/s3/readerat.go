@@ -169,6 +169,44 @@ func (r *ReaderAt) Close() error {
 	return r.closeBodyLocked()
 }
 
+// ReadRange reads an exact bounded byte range [off, off+len(p)-1] in a single
+// GetObject request without opening a streaming ReaderAt or block cache.
+func ReadRange(ctx context.Context, client *s3.Client, bucket, key string, off int64, p []byte) (int, error) {
+	if off < 0 {
+		return 0, fmt.Errorf("negative offset %d", off)
+	}
+	if len(p) == 0 {
+		return 0, nil
+	}
+	ctx, span := s3Tracer.Start(ctx, "s3.ReadRange", trace.WithAttributes(
+		attribute.String("bucket", bucket),
+		attribute.String("key", key),
+		attribute.Int64("offset", off),
+		attribute.Int("length", len(p)),
+	))
+	defer span.End()
+
+	end := off + int64(len(p)) - 1
+	resp, err := client.GetObject(ctx, &s3.GetObjectInput{
+		Bucket: aws.String(bucket),
+		Key:    aws.String(key),
+		Range:  aws.String(fmt.Sprintf("bytes=%d-%d", off, end)),
+	})
+	if err != nil {
+		span.RecordError(err)
+		span.SetStatus(codes.Error, "get_object")
+		return 0, fmt.Errorf("get range s3://%s/%s bytes=%d-%d: %w", bucket, key, off, end, err)
+	}
+	defer resp.Body.Close()
+
+	n, err := io.ReadFull(resp.Body, p)
+	if err != nil {
+		span.RecordError(err)
+		return n, fmt.Errorf("read range s3://%s/%s bytes=%d-%d: %w", bucket, key, off, end, err)
+	}
+	return n, nil
+}
+
 // ParseURL parses an "s3://bucket/key" URL into its bucket and key parts.
 // The key may contain forward slashes.
 func ParseURL(u string) (bucket, key string, err error) {

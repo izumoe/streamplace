@@ -590,6 +590,14 @@ it("enables posting without the permission warning when create permission was gr
   );
 });
 
+it("enables posting when positional ATProto scope syntax grants post creation", async () => {
+  await renderWithScope(
+    "atproto repo:app.bsky.feed.post?action=create repo:app.bsky.actor.status",
+  );
+  expect(checkbox("Create Bluesky post").disabled).toBe(false);
+  expect(checkbox("Create Bluesky post").checked).toBe(true);
+});
+
 it("keeps older nodes usable when introspection is unavailable", async () => {
   introspectionStatus = 404;
   await renderWithScope("atproto");

@@ -5,14 +5,13 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
-	"net"
 	"os"
 	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 
-	"github.com/pion/webrtc/v4"
+	"github.com/pion/webrtc/v5"
 	dto "github.com/prometheus/client_model/go"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/goleak"
@@ -32,7 +31,7 @@ func TestWebRTCPlayback2(t *testing.T) {
 		Type: webrtc.SDPTypeOffer,
 		SDP:  firefoxNoH264SDP,
 	}
-	answer, err := mm.WebRTCPlayback2(context.Background(), "test-user", "test-rendition", offer, "")
+	answer, err := mm.WebRTCPlayback2(context.Background(), "test-user", "test-rendition", offer, "", "")
 	require.ErrorContains(t, err, "RTPSender created with no codecs")
 	require.Nil(t, answer)
 }
@@ -90,7 +89,7 @@ func loopbackPlaybackManager() *MediaManager {
 	settings := webrtc.SettingEngine{}
 	settings.SetIncludeLoopbackCandidate(true)
 	settings.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4})
-	settings.SetIPFilter(func(ip net.IP) bool { return ip.IsLoopback() })
+	settings.SetIPFilter(func(info webrtc.IPFilterInfo) bool { return info.IP.IsLoopback() })
 	return &MediaManager{
 		cli:       &config.CLI{},
 		bus:       bus.NewBus(),
@@ -140,7 +139,7 @@ func startBackloggedPlayback(tb testing.TB, ctx context.Context, mm *MediaManage
 	for range 2 {
 		mm.bus.PublishSegment(ctx, user, WebRTCSourceRendition, seg)
 	}
-	answer, err := mm.WebRTCPlayback2(ctx, user, rendition, client.LocalDescription(), "")
+	answer, err := mm.WebRTCPlayback2(ctx, user, rendition, client.LocalDescription(), "", "")
 	require.NoError(tb, err)
 	require.NotNil(tb, answer)
 	require.NoError(tb, client.SetRemoteDescription(*answer))
@@ -507,7 +506,7 @@ func TestWebRTCPlayback2DistinguishesAudioTailFromMissingVideo(t *testing.T) {
 			}
 		}
 	})
-	answer, err := mm.WebRTCPlayback2(ctx, t.Name(), "source", client.LocalDescription(), "")
+	answer, err := mm.WebRTCPlayback2(ctx, t.Name(), "source", client.LocalDescription(), "", "")
 	require.NoError(t, err)
 	require.NoError(t, client.SetRemoteDescription(*answer))
 	subscriptions := spmetrics.SegmentSubscriptionsOpen.WithLabelValues(t.Name(), WebRTCSourceRendition)
@@ -545,4 +544,26 @@ func TestWebRTCPlayback2DistinguishesAudioTailFromMissingVideo(t *testing.T) {
 	require.NoError(t, client.Close())
 	require.Eventually(t, func() bool { return subscriptions.Write(&metric) == nil && metric.GetGauge().GetValue() == 0 }, time.Second, time.Millisecond)
 	require.NotContains(t, logs.String(), "level=ERROR")
+}
+
+// One pre-live playback per streamer: the newest session takes over, and an
+// older one never gets it back, even once the newer one stops playing.
+func TestClaimPrelivePlayback(t *testing.T) {
+	mm := &MediaManager{}
+	const older, newer = "3kabcaaaaaa22", "3kabcaaaaab22"
+	require.True(t, mm.ClaimPrelivePlayback("streamer", older, ""))
+	require.True(t, mm.ClaimPrelivePlayback("streamer", older, ""), "the holder keeps it")
+	require.True(t, mm.ClaimPrelivePlayback("streamer", newer, ""), "a newer session takes over")
+	require.False(t, mm.ClaimPrelivePlayback("streamer", older, ""), "the evicted one stays out")
+	require.True(t, mm.ClaimPrelivePlayback("other", older, ""), "per streamer")
+	require.False(t, mm.ClaimPrelivePlayback("streamer", "", ""), "no session, no claim")
+
+	// One WebRTC connection per session: offers relayed through the owner's
+	// client with the same sid replace each other rather than fan out.
+	const conn1, conn2 = "0190a000-0000-7000-8000-000000000001", "0190a000-0000-7000-8000-000000000002"
+	require.True(t, mm.ClaimPrelivePlayback("streamer", newer, conn1))
+	require.True(t, mm.ClaimPrelivePlayback("streamer", newer, conn2))
+	require.False(t, mm.ClaimPrelivePlayback("streamer", newer, conn1), "the older connection is closed")
+	require.True(t, mm.ClaimPrelivePlayback("streamer", newer, ""), "HLS on the session still plays")
+	require.True(t, mm.ClaimPrelivePlayback("streamer", newer, conn2))
 }

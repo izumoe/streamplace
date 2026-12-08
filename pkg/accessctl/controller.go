@@ -52,7 +52,12 @@ func New(ctx context.Context, bootstrap access.Bootstrap, state *statedb.Statefu
 	return c, nil
 }
 
-func (c *Controller) Snapshot() *access.Snapshot { return c.current.Load().policy }
+func (c *Controller) Snapshot() *access.Snapshot {
+	if c == nil {
+		return nil
+	}
+	return c.current.Load().policy
+}
 
 func (c *Controller) Check(did string, capability access.Capability) access.Decision {
 	current := c.current.Load()

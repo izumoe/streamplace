@@ -34,6 +34,10 @@ export type WebRTCPlayerProps = {
   audioStems?: AudioStem[];
   audioMix?: AudioMix;
   onAudioStemsChange?: (stems: AudioStem[]) => void;
+  sid?: string;
+  pdsAgent?: StreamplaceAgent | null;
+  onPlaybackElsewhere?: () => void;
+  onInvalidSession?: () => void;
 };
 
 const RECONNECT_DELAY_MS = 3000;
@@ -45,6 +49,23 @@ const STATS_POLL_MS = 1000;
 // network blips time to clear (e.g. ~45s at the default 3s delay) but
 // stop hammering a clearly-broken stream.
 const MAX_RECONNECT_ATTEMPTS = 15;
+
+async function generateP384Certificates(): Promise<
+  RTCCertificate[] | undefined
+> {
+  if (typeof RTCPeerConnection.generateCertificate !== "function") {
+    return undefined;
+  }
+  try {
+    const cert = await RTCPeerConnection.generateCertificate({
+      name: "ECDSA",
+      namedCurve: "P-384",
+    } as EcKeyGenParams);
+    return [cert];
+  } catch {
+    return undefined;
+  }
+}
 
 // Older browsers may expose mediaType instead of kind.
 interface InboundRtpStats extends RTCInboundRtpStreamStats {
@@ -89,6 +110,10 @@ export function WebRTCPlayer({
   audioStems = [],
   audioMix = null,
   onAudioStemsChange,
+  sid,
+  pdsAgent,
+  onPlaybackElsewhere,
+  onInvalidSession,
 }: WebRTCPlayerProps & {
   ref?: RefObject<PlayerBackendHandle | null>;
 }) {
@@ -125,9 +150,13 @@ export function WebRTCPlayer({
   const activeRef = useRef(active);
   const onErrorRef = useRef(onError);
   const onStatsChangeRef = useRef(onStatsChange);
+  const onPlaybackElsewhereRef = useRef(onPlaybackElsewhere);
+  const onInvalidSessionRef = useRef(onInvalidSession);
   activeRef.current = active;
   onErrorRef.current = onError;
   onStatsChangeRef.current = onStatsChange;
+  onPlaybackElsewhereRef.current = onPlaybackElsewhere;
+  onInvalidSessionRef.current = onInvalidSession;
   const { t } = useTranslation();
 
   useEffect(() => {
@@ -147,6 +176,7 @@ export function WebRTCPlayer({
     // Lazily create the agent; imported dynamically so the HLS-only path
     // never pays the import cost.
     async function getAgent(): Promise<StreamplaceAgent> {
+      if (sid && pdsAgent) return pdsAgent;
       if (agent) return agent;
       const { StreamplaceAgent } = await import("streamplace");
       agent = new StreamplaceAgent(serverUrl);
@@ -217,7 +247,11 @@ export function WebRTCPlayer({
           place.stream.playback.whep,
           gatheredOffer.sdp as any,
           {
-            params: { rendition: "source", streamer },
+            params: {
+              rendition: "source",
+              streamer,
+              ...(sid ? { sid } : {}),
+            },
           },
         );
 
@@ -234,6 +268,15 @@ export function WebRTCPlayer({
         if (!cancelled && pc === pcRef.current) syncAudio();
       } catch (err) {
         if (cancelled || pc !== pcRef.current) return;
+        const name = (err as { error?: string } | null)?.error;
+        if (name === "PlaybackStartedElsewhere") {
+          onPlaybackElsewhereRef.current?.();
+          return;
+        }
+        if (name === "InvalidSession" && onInvalidSessionRef.current) {
+          onInvalidSessionRef.current();
+          return;
+        }
         console.error("WebRTC negotiation failed:", err);
         onErrorRef.current?.(t("player-error-negotiation-failed"));
         scheduleReconnect();
@@ -350,8 +393,12 @@ export function WebRTCPlayer({
     async function connect() {
       if (cancelled) return;
 
+      const certificates = await generateP384Certificates();
+      if (cancelled) return;
+
       const peerConnection = new RTCPeerConnection({
         bundlePolicy: "max-bundle",
+        ...(certificates ? { certificates } : {}),
       });
       pcRef.current = peerConnection;
 
@@ -453,7 +500,7 @@ export function WebRTCPlayer({
       pcRef.current = null;
       video.srcObject = null;
     };
-  }, [src, active, videoRef]);
+  }, [src, active, videoRef, sid, pdsAgent]);
 
   return null;
 }

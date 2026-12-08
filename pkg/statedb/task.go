@@ -38,6 +38,9 @@ type AppTask struct {
 	CreatedAt   time.Time       `gorm:"column:created_at"`
 	UpdatedAt   time.Time       `gorm:"column:updated_at"`
 	ScheduledAt *time.Time      `gorm:"column:scheduled_at"` // for delayed tasks
+
+	reenqueue         bool          `gorm:"-" json:"-"`
+	reenqueueCooldown time.Duration `gorm:"-" json:"-"`
 }
 
 // EnqueueTask adds a new task to the queue
@@ -67,6 +70,9 @@ func (state *StatefulDB) EnqueueTask(ctx context.Context, taskType string, paylo
 			return nil, fmt.Errorf("failed to check for existing task: %w", err)
 		}
 		if existingTask != nil {
+			if task.reenqueue {
+				return state.maybeReenqueueTask(ctx, task)
+			}
 			// Task already exists, return the existing one
 			return existingTask, nil
 		}
@@ -86,6 +92,12 @@ func (state *StatefulDB) EnqueueTask(ctx context.Context, taskType string, paylo
 		return nil, fmt.Errorf("failed to enqueue task: %w", err)
 	}
 
+	state.wakeQueue()
+
+	return task, nil
+}
+
+func (state *StatefulDB) wakeQueue() {
 	go func() {
 		select {
 		case state.pokeQueue <- struct{}{}:
@@ -94,8 +106,46 @@ func (state *StatefulDB) EnqueueTask(ctx context.Context, taskType string, paylo
 			// queue is already awake, do nothing
 		}
 	}()
+}
 
-	return task, nil
+func (state *StatefulDB) maybeReenqueueTask(ctx context.Context, task *AppTask) (*AppTask, error) {
+	var existing AppTask
+	requeued := false
+	err := state.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("task_key = ?", *task.TaskKey).First(&existing).Error; err != nil {
+			return err
+		}
+		isCompleted := existing.Status == TaskStatusCompleted
+		isFailedAfterCooldown := existing.Status == TaskStatusFailed && time.Since(existing.UpdatedAt) >= task.reenqueueCooldown
+		if !isCompleted && !isFailedAfterCooldown {
+			return nil
+		}
+		res := tx.Model(&AppTask{}).
+			Where("id = ? AND status = ?", existing.ID, existing.Status).
+			Updates(map[string]interface{}{
+				"status":       TaskStatusPending,
+				"try_count":    0,
+				"error":        nil,
+				"lock_expires": nil,
+				"worker_id":    nil,
+				"payload":      task.Payload,
+				"priority":     task.Priority,
+				"max_tries":    task.MaxTries,
+				"scheduled_at": task.ScheduledAt,
+			})
+		if res.Error != nil {
+			return res.Error
+		}
+		requeued = res.RowsAffected > 0
+		return tx.First(&existing, existing.ID).Error
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to re-enqueue task: %w", err)
+	}
+	if requeued {
+		state.wakeQueue()
+	}
+	return &existing, nil
 }
 
 // DequeueTask retrieves the next available task from the queue and locks it
@@ -344,6 +394,15 @@ func WithScheduledAt(scheduledAt time.Time) TaskOption {
 func WithTaskKey(taskKey string) TaskOption {
 	return func(t *AppTask) {
 		t.TaskKey = &taskKey
+	}
+}
+
+// WithReenqueue allows re-enqueuing an existing deduplicated task once it has
+// completed, or after it has remained FAILED for at least failedCooldown.
+func WithReenqueue(failedCooldown time.Duration) TaskOption {
+	return func(t *AppTask) {
+		t.reenqueue = true
+		t.reenqueueCooldown = failedCooldown
 	}
 }
 

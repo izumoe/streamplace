@@ -77,6 +77,9 @@ user-offline-message = { $source ->
 user-offline-no-recommendations =
   Looks like <1>{ $handle } is offline</1> right now.
   Check back later.
+syndicate = Syndicate
+syndicate-status = Syndicated — syncing this account
+syndicate-failed = Couldn’t syndicate this account
 streaming-title = streaming { $title }
 viewer-count = { $count ->
     [0] 0 viewers
@@ -97,10 +100,14 @@ pds-selector-info = Each host has their own policies and reliability standards. 
 pds-selector-different-policies = Streamplace has separate moderation policies. You can be banned from Streamplace regardless of which account host you choose.
 pds-selector-read-policies = Read { $label }'s <tosLink>Terms of Service</tosLink> and <privacyLink>Privacy Policy</privacyLink> before continuing.
 pds-selector-handle-policy-checkbox = I have read and agree to the <policyLink>handle policy</policyLink>
-creator-not-found-title = Creator not found
+creator-not-found-title = User not found
 creator-not-found-description = We couldn't find an Atmosphere account for { $handle }.
 creator-lookup-failed-title = We couldn't load this creator
 creator-lookup-failed-description = The Atmosphere directory isn't responding right now. Try again in a moment.
+
+## Page not found
+page-not-found-title = 404 — Page not found
+page-not-found-description = The page you're looking for doesn't exist.
 
 ## Header
 profile = Profile
@@ -284,6 +291,8 @@ pip-enter = Picture-in-picture
 pip-exit = Exit picture-in-picture
 theatre-enter = Theatre mode
 theatre-exit = Exit theatre mode
+playback-started-elsewhere = Playback started elsewhere.
+play-here = Play here
 
 ## Notifications
 teleporting-in = Teleporting in
@@ -415,7 +424,7 @@ credit-line = Credit Line
 custom-license = Custom…
 custom-license-url = Custom License URL/Text
 delete-after = Delete After
-delete-after-help = Duration in seconds (e.g. 300 for 5 minutes).
+delete-after-help = Duration in seconds. Leave blank for no specified deadline.
 distribution = Distribution
 distribution-help = Control who can redistribute your stream and for how long archives are kept.
 editing-video = Editing video
@@ -449,6 +458,18 @@ player-mute = Mute
 player-unmute = Unmute
 player-seek = Seek
 player-settings = Settings
+player-speed = Playback speed
+player-speed-normal = Normal
+player-frame = Frame by frame
+player-frame-previous = Previous frame
+player-frame-next = Next frame
+player-frame-paused = Pause the video to step through frames.
+player-feedback-speed = Playback speed: { $speed }×
+player-feedback-volume = Volume: { $volume }%
+player-feedback-seek = Seek to { $time }
+player-feedback-frame = { $frame } at { $time }
+player-feedback-muted = Muted
+player-feedback-unmuted = Unmuted
 player-audio-mix = Audio mix
 player-audio-full-mix = Use full mix
 player-audio-mix-loading = Preparing audio mix…

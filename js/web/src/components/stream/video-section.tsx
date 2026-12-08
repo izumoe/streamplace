@@ -38,11 +38,13 @@ type Problem = { code: string; severity: string; message: string };
 export function VideoSection({
   store,
   user,
+  did,
   liveness,
   overlay,
 }: {
   store: LivestreamStore;
   user: string;
+  did?: string;
   liveness: Liveness;
   overlay?: ReactNode;
 }) {
@@ -63,6 +65,7 @@ export function VideoSection({
     store,
     useShallow((s) => ({
       livestream: s.livestream,
+      profile: s.profile,
       problems: s.problems,
       websocketConnected: s.websocketConnected,
       segment: s.segment,
@@ -77,13 +80,16 @@ export function VideoSection({
     };
   }, [user]);
 
-  const viewerDid = useAppStore((s) => s.pdsAgent?.did);
+  const pdsAgent = useAppStore((s) => s.pdsAgent);
+  const viewerDid = pdsAgent?.did;
+  const targetDid = state.livestream?.author.did ?? state.profile?.did ?? did;
   // Stream URLs can use a handle, so compare against the resolved author DID.
-  const isStreamer = viewerDid === state.livestream?.author.did;
+  const isStreamer = !!viewerDid && viewerDid === targetDid;
 
   return (
     <VideoSectionInner
       user={user}
+      did={targetDid}
       audioStems={audioStems(state.segment?.audio ?? [])}
       liveness={liveness}
       segment={state.segment?.video?.at(0) ?? null}
@@ -99,6 +105,7 @@ export function VideoSection({
       danmuLaneCount={danmuLaneCount}
       danmuMaxMessages={danmuMaxMessages}
       isStreamer={isStreamer}
+      pdsAgent={pdsAgent}
       overlay={overlay}
     />
   );
@@ -110,6 +117,7 @@ export function VideoSection({
  */
 export function VideoSectionInner({
   user,
+  did,
   audioStems,
   liveness,
   segment,
@@ -127,9 +135,11 @@ export function VideoSectionInner({
   danmuLaneCount = 12,
   danmuMaxMessages = 50,
   isStreamer = false,
+  pdsAgent,
   overlay,
 }: {
   user: string;
+  did?: string;
   audioStems?: AudioStem[];
   liveness: Liveness;
   segment: Segment;
@@ -148,6 +158,7 @@ export function VideoSectionInner({
   danmuLaneCount?: number;
   danmuMaxMessages?: number;
   isStreamer?: boolean;
+  pdsAgent?: import("streamplace").StreamplaceAgent | null;
   overlay?: ReactNode;
 }) {
   const { t } = useTranslation("common");
@@ -200,6 +211,8 @@ export function VideoSectionInner({
                 poster={thumbnailUrl}
                 active
                 mode={mode}
+                isStreamer={isStreamer}
+                pdsAgent={pdsAgent}
                 contentWarnings={contentWarnings}
                 startTime={startTime}
                 showDanmu={showDanmu}
@@ -224,7 +237,7 @@ export function VideoSectionInner({
             </div>
             {offline && store && (
               <div className="animate-in fade-in absolute inset-0 duration-500">
-                <PlayerOffline store={store} user={user} />
+                <PlayerOffline store={store} user={user} did={did} />
               </div>
             )}
           </>
@@ -242,7 +255,7 @@ export function VideoSectionInner({
           </div>
         )}
 
-        {neverLive && <UserOffline user={user} />}
+        {neverLive && <UserOffline user={user} did={did} />}
         {!showPlayer && overlay}
 
         {showPlayer &&

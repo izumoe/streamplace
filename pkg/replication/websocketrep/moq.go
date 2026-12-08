@@ -776,7 +776,7 @@ func requestReplicationBroadcast(ctx context.Context, client *official.Client, s
 func (r *WebsocketReplicator) consume(ctx context.Context, broadcast *official.BroadcastConsumer, streamer string) error {
 	spmetrics.ReplicationOutboundOpen.WithLabelValues(streamer).Inc()
 	defer spmetrics.ReplicationOutboundOpen.WithLabelValues(streamer).Dec()
-	return consumeBroadcast(ctx, broadcast,
+	return r.consumeBroadcast(ctx, broadcast,
 		func(segment []byte) error {
 			if err := r.mm.ValidateReplicatedMP4(context.Background(), bytes.NewReader(segment), streamer); err != nil {
 				return fmt.Errorf("could not validate segment: %w", err)
@@ -816,8 +816,18 @@ func (r *WebsocketReplicator) consume(ctx context.Context, broadcast *official.B
 
 // consumeBroadcast hands each source segment the broadcast's catalog
 // leads to, reassembled, to source, and each rendition track's segments to
-// rendition, until something fails or the broadcast or ctx ends.
+// rendition, until something fails or the broadcast or ctx ends. A catalog
+// listing more tracks than --moq-max-tracks ends it: the catalog is the
+// peer's, unsigned, and each track is a reader buffering unverified bytes.
 func consumeBroadcast(ctx context.Context, broadcast *official.BroadcastConsumer, source func([]byte) error, rendition func(context.Context, []byte) error) error {
+	return (&WebsocketReplicator{}).consumeBroadcast(ctx, broadcast, source, rendition)
+}
+
+func (r *WebsocketReplicator) consumeBroadcast(ctx context.Context, broadcast *official.BroadcastConsumer, source func([]byte) error, rendition func(context.Context, []byte) error) error {
+	maxTracks := 0
+	if r != nil && r.cli != nil {
+		maxTracks = r.cli.MoqMaxTracks
+	}
 	catalogs, err := broadcast.SubscribeCatalog(ctx)
 	if err != nil {
 		spmetrics.ReplicationConnectErrorsTotal.Inc()
@@ -833,12 +843,16 @@ func consumeBroadcast(ctx context.Context, broadcast *official.BroadcastConsumer
 				return fmt.Errorf("catalog: %w", err)
 			}
 			src, ren := moqTrackSets(catalog)
+			added, err := admitMoqTracks(renditions, src, ren, maxTracks)
+			if err != nil {
+				return err
+			}
 			// The origin's first catalog already holds a source segment's
 			// whole track set (see serveTracks); one that changes it
 			// starts a new session, which reads the new set.
 			if sourceTracks == nil && len(src) > 0 {
 				sourceTracks = src
-				g.Go(func() error { return consumeSource(gctx, broadcast, src, source) })
+				g.Go(func() error { return r.consumeSource(gctx, broadcast, src, source) })
 			} else {
 				// Retired catalog entries still have subscribed media to drain.
 				for _, name := range src {
@@ -847,13 +861,12 @@ func consumeBroadcast(ctx context.Context, broadcast *official.BroadcastConsumer
 					}
 				}
 			}
-			for _, name := range ren {
-				if renditions[name] {
+			for _, name := range added {
+				if rendition == nil {
 					continue
 				}
-				renditions[name] = true
 				g.Go(func() error {
-					return consumeTrack(gctx, broadcast, name, moqRenditionPriority, func(addendum []byte) error {
+					return r.consumeTrack(gctx, broadcast, name, moqRenditionPriority, func(addendum []byte) error {
 						return rendition(gctx, addendum)
 					})
 				})
@@ -865,6 +878,28 @@ func consumeBroadcast(ctx context.Context, broadcast *official.BroadcastConsumer
 		return err
 	}
 	return errors.New("broadcast ended")
+}
+
+// admitMoqTracks records the rendition names a catalog lists in seen and
+// returns the ones it has not listed before. It refuses a catalog that would
+// take the session past limit tracks (0 for none), counting every rendition
+// the session has ever listed: a reader runs until its track or the session
+// ends, so a peer rotating names through its catalog must not get a new one
+// each time. A real origin never drops a rendition mid-broadcast.
+func admitMoqTracks(seen map[string]bool, src, ren []string, limit int) ([]string, error) {
+	var added []string
+	for _, name := range ren {
+		if !seen[name] {
+			added = append(added, name)
+		}
+	}
+	if total := len(src) + len(seen) + len(added); limit > 0 && total > limit {
+		return nil, fmt.Errorf("catalog lists %d tracks, over the limit of %d", total, limit)
+	}
+	for _, name := range added {
+		seen[name] = true
+	}
+	return added, nil
 }
 
 // moqTrackSets sorts a catalog's tracks, named by their MUXL rendition
@@ -897,6 +932,10 @@ func moqTrackSets(catalog *official.Catalog) (source, renditions []string) {
 // in track-id order. A track can end before the others without losing their
 // remaining batches; only tracks with a matching group contribute bytes.
 func consumeSource(ctx context.Context, broadcast *official.BroadcastConsumer, names []string, handle func([]byte) error) error {
+	return (&WebsocketReplicator{}).consumeSource(ctx, broadcast, names, handle)
+}
+
+func (r *WebsocketReplicator) consumeSource(ctx context.Context, broadcast *official.BroadcastConsumer, names []string, handle func([]byte) error) error {
 	tracks := make([]*official.TrackConsumer, len(names))
 	for i, name := range names {
 		track, err := subscribeMoqTrack(ctx, broadcast, name, moqSourcePriority)
@@ -947,7 +986,7 @@ func consumeSource(ctx context.Context, broadcast *official.BroadcastConsumer, n
 				continue
 			}
 			ahead[i] = nil
-			part, err := readMoqGroup(ctx, group)
+			part, err := r.readMoqGroup(ctx, group)
 			if err != nil {
 				return fmt.Errorf("%s track: %w", names[i], err)
 			}
@@ -962,7 +1001,7 @@ func consumeSource(ctx context.Context, broadcast *official.BroadcastConsumer, n
 // consumeTrack hands each group of a track, one track's canonical segment,
 // to handle in sequence order, until the track ends, handle fails or ctx
 // ends.
-func consumeTrack(ctx context.Context, broadcast *official.BroadcastConsumer, name string, priority uint8, handle func([]byte) error) error {
+func (r *WebsocketReplicator) consumeTrack(ctx context.Context, broadcast *official.BroadcastConsumer, name string, priority uint8, handle func([]byte) error) error {
 	track, err := subscribeMoqTrack(ctx, broadcast, name, priority)
 	if err != nil {
 		return err
@@ -976,7 +1015,7 @@ func consumeTrack(ctx context.Context, broadcast *official.BroadcastConsumer, na
 		if group == nil {
 			return nil
 		}
-		segment, err := readMoqGroup(ctx, group)
+		segment, err := r.readMoqGroup(ctx, group)
 		if err != nil {
 			return fmt.Errorf("%s track: %w", name, err)
 		}
@@ -995,15 +1034,15 @@ func subscribeMoqTrack(ctx context.Context, broadcast *official.BroadcastConsume
 	return track, nil
 }
 
-// moqMaxGroupBytes bounds a group read from a peer, which nothing has
-// checked yet: one track's segment for one GoP, a few megabytes at the
-// highest bitrate Streamplace recommends.
-var moqMaxGroupBytes = 64 << 20
-
 // readMoqGroup reads a group's frames, the CMAF fragments of one track's
-// canonical segment, back into that segment.
-func readMoqGroup(ctx context.Context, group *official.GroupConsumer) ([]byte, error) {
+// canonical segment, back into that segment. A group over --moq-max-group-mb
+// is refused: nothing has checked its bytes yet.
+func (r *WebsocketReplicator) readMoqGroup(ctx context.Context, group *official.GroupConsumer) ([]byte, error) {
 	defer group.Cancel()
+	limit := 0
+	if r != nil && r.cli != nil {
+		limit = r.cli.MoqMaxGroupMB << 20
+	}
 	var segment []byte
 	for {
 		frame, err := group.ReadFrame(ctx)
@@ -1013,8 +1052,8 @@ func readMoqGroup(ctx context.Context, group *official.GroupConsumer) ([]byte, e
 		if frame == nil {
 			break
 		}
-		if len(segment)+len(frame.Payload) > moqMaxGroupBytes {
-			return nil, fmt.Errorf("group %d is over %d bytes", group.Sequence(), moqMaxGroupBytes)
+		if limit > 0 && len(segment)+len(frame.Payload) > limit {
+			return nil, fmt.Errorf("group %d is over %d MiB", group.Sequence(), r.cli.MoqMaxGroupMB)
 		}
 		segment = append(segment, frame.Payload...)
 	}

@@ -148,13 +148,24 @@ func (atsync *ATProtoSynchronizer) handleCreateUpdate(ctx context.Context, userD
 		nodeAllowed := atsync.NodeChatAllowed(userDID)
 		repo := r
 		if nodeAllowed {
-			repo, err = atsync.SyncBlueskyRepoCached(ctx, userDID)
+			authorCtx, err := atsync.viaNeighbor(ctx, rec.Streamer)
+			if err != nil {
+				return fmt.Errorf("failed to get index depth: %w", err)
+			}
+			repo, err = atsync.SyncBlueskyRepoCached(authorCtx, userDID)
 			if err != nil {
 				return fmt.Errorf("failed to sync bluesky repo: %w", err)
 			}
+			streamerCtx, err := atsync.viaNeighbor(ctx, userDID)
+			if err != nil {
+				return fmt.Errorf("failed to get index depth: %w", err)
+			}
+			bgCtx := context.WithoutCancel(streamerCtx)
 			go func() {
-				if _, err := atsync.SyncBlueskyRepoCached(ctx, rec.Streamer); err != nil {
-					log.Error(ctx, "failed to sync bluesky repo", "err", err)
+				// Its own err on purpose: assigning the enclosing function's err
+				// from this goroutine races every later use of it.
+				if _, err := atsync.SyncBlueskyRepoCached(bgCtx, rec.Streamer); err != nil {
+					log.Error(bgCtx, "failed to sync bluesky repo", "err", err)
 				}
 			}()
 		}
@@ -261,6 +272,7 @@ func (atsync *ATProtoSynchronizer) handleCreateUpdate(ctx context.Context, userD
 		if scm.Author.Handle == "" || scm.Author.Handle == "handle.invalid" {
 			scm.Author.Handle = atsync.ResolveAuthorHandle(ctx, scm.Author.Did)
 		}
+		atsync.DecorateChatProfiles(ctx, scm)
 		atsync.DecorateVerification(ctx, rec.Streamer, scm)
 		if !atsync.ChatAllowed(ctx, rec.Streamer, scm.Author.Did) {
 			// The streamer's chat access rules refuse this author: the message
@@ -395,6 +407,7 @@ func (atsync *ATProtoSynchronizer) handleCreateUpdate(ctx context.Context, userD
 			if pinnedView.Message == nil {
 				return nil
 			}
+			atsync.DecorateChatProfiles(ctx, pinnedView.Message)
 		}
 		if profile != nil {
 			profileView, err := profile.ToStreamplaceChatProfile()
@@ -537,6 +550,7 @@ func (atsync *ATProtoSynchronizer) handleCreateUpdate(ctx context.Context, userD
 			if err != nil {
 				log.Error(ctx, "failed to convert feed post to bsky post view", "err", err)
 			}
+			atsync.DecorateAuthorProfile(ctx, &postView.Author)
 			go atsync.Bus.Publish(livestream.RepoDID, postView)
 		}
 
@@ -597,6 +611,7 @@ func (atsync *ATProtoSynchronizer) handleCreateUpdate(ctx context.Context, userD
 		if err != nil {
 			return fmt.Errorf("failed to convert livestream to bsky post view: %w", err)
 		}
+		atsync.DecorateAuthorProfile(ctx, &lsv.Author)
 		go atsync.Bus.Publish(userDID, lsv)
 
 		if !isFirstSync {
@@ -791,11 +806,19 @@ func (atsync *ATProtoSynchronizer) handleCreateUpdate(ctx context.Context, userD
 		}
 
 	case *placestream.BroadcastOrigin:
-		repo, err := atsync.SyncBlueskyRepoCached(ctx, userDID)
+		authorCtx, err := atsync.viaNeighbor(ctx, rec.Streamer)
+		if err != nil {
+			return fmt.Errorf("failed to get index depth: %w", err)
+		}
+		repo, err := atsync.SyncBlueskyRepoCached(authorCtx, userDID)
 		if err != nil {
 			return fmt.Errorf("failed to sync broadcast origin creator bluesky repo: %w", err)
 		}
-		_, err = atsync.SyncBlueskyRepoCached(ctx, rec.Streamer)
+		streamerCtx, err := atsync.viaNeighbor(ctx, userDID)
+		if err != nil {
+			return fmt.Errorf("failed to get index depth: %w", err)
+		}
+		_, err = atsync.SyncBlueskyRepoCached(streamerCtx, rec.Streamer)
 		if err != nil {
 			return fmt.Errorf("failed to sync broadcast origin streamer bluesky repo: %w", err)
 		}
@@ -891,6 +914,7 @@ func (atsync *ATProtoSynchronizer) handleCreateUpdate(ctx context.Context, userD
 			},
 			Record: &glex.LexiconTypeDecoder{Val: rec},
 		}
+		atsync.DecorateAuthorProfile(ctx, &view.Author)
 		// Publish moderation permission view to WebSocket bus for real-time updates
 		// This allows moderators to see their permissions instantly without page refresh
 		go atsync.Bus.Publish(userDID, moderationPermissionViewEvent{
@@ -1109,6 +1133,7 @@ func (atsync *ATProtoSynchronizer) handleCreateUpdate(ctx context.Context, userD
 		if sc.Author.Handle == "" || sc.Author.Handle == "handle.invalid" {
 			sc.Author.Handle = atsync.ResolveAuthorHandle(ctx, sc.Author.Did)
 		}
+		atsync.DecorateAuthorProfile(ctx, &sc.Author)
 
 		if videoAuthor != "" {
 			go atsync.Bus.Publish(videoAuthor, sc)

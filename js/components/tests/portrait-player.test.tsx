@@ -200,6 +200,8 @@ async function bindings() {
     useTheme: () => ({ theme: tokens }),
     Player: View,
     PlayerUI: {
+      ActionFeedback: () => null,
+      PlayerKeyboardShortcuts: () => null,
       ViewerLoadingOverlay: () => null,
       ContextMenu: () => <span>Menu</span>,
       AutoplayButton: () => null,
