@@ -340,6 +340,8 @@ jobs:
         run: |
           chmod +x ./build-linux-amd64/streamplace
           sudo sysctl -w net.ipv4.ip_unprivileged_port_start=443
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
           echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/playwright-browsers" >> "$GITHUB_ENV"
 
       - name: Install Playwright browser
