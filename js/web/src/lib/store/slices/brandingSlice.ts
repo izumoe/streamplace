@@ -27,10 +27,12 @@ function blobToBase64(blob: Blob): Promise<string> {
 export interface BrandingSlice {
   broadcasterDID: string | null;
   serverDID: string | null;
+  gamesEnabled: boolean;
   branding: Record<string, BrandingAsset> | null;
   brandingLoading: boolean;
   brandingError: string | null;
   fetchBroadcasterDID: () => Promise<void>;
+  fetchEnvConfig: () => Promise<void>;
   fetchBranding: (opts?: { force?: boolean }) => Promise<boolean>;
 }
 
@@ -42,6 +44,7 @@ export const createBrandingSlice: StateCreator<
 > = (set, get) => ({
   broadcasterDID: null,
   serverDID: null,
+  gamesEnabled: false,
   branding: null,
   brandingLoading: false,
   brandingError: null,
@@ -64,6 +67,22 @@ export const createBrandingSlice: StateCreator<
       }
     } catch (err) {
       console.error("Failed to fetch broadcaster DID:", err);
+    }
+  },
+
+  fetchEnvConfig: async () => {
+    try {
+      const agent = get().pdsAgent ?? get().anonPDSAgent;
+      const url = get().url;
+      if (!agent) {
+        throw new Error("Streamplace agent not available");
+      }
+      const result = await agent.client.call(place.stream.config.getEnv);
+      if (get().url !== url || (get().pdsAgent ?? get().anonPDSAgent) !== agent)
+        return;
+      set({ gamesEnabled: result.gamesEnabled ?? false });
+    } catch (err) {
+      console.error("Failed to fetch env config:", err);
     }
   },
 

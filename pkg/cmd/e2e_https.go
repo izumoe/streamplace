@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"stream.place/streamplace/pkg/log"
+	"stream.place/streamplace/pkg/sptls"
 )
 
 // e2eHTTPS gives the e2e harness real, locally trusted HTTPS, so the atproto
@@ -178,7 +179,7 @@ func (h *e2eHTTPS) Serve(ctx context.Context, pdsAddr, plcAddr, nodeAddr string)
 
 func (h *e2eHTTPS) mintCerts() error {
 	now := time.Now()
-	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	caKey, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		return err
 	}
@@ -201,7 +202,7 @@ func (h *e2eHTTPS) mintCerts() error {
 		return err
 	}
 
-	leafKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	leafKey, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		return err
 	}
@@ -249,10 +250,9 @@ func randomSerial() *big.Int {
 // keeps websockets working and leaves requests exactly as the client sent
 // them, Host header included (the PDS answers handle lookups by Host).
 func serveTLSPipe(ctx context.Context, ln net.Listener, cert tls.Certificate, route func(sni string) string) {
-	tlsLn := tls.NewListener(ln, &tls.Config{
+	tlsLn := tls.NewListener(ln, sptls.ServerConfig(&tls.Config{
 		Certificates: []tls.Certificate{cert},
-		MinVersion:   tls.VersionTLS12,
-	})
+	}))
 	for {
 		conn, err := tlsLn.Accept()
 		if err != nil {

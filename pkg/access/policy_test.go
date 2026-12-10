@@ -119,3 +119,37 @@ func TestStoredEntriesSupportEditableCapabilities(t *testing.T) {
 		}
 	}
 }
+
+func TestExplicitAllowsDistinguishesGrantsFromOpenModeAndRestrictions(t *testing.T) {
+	now := time.Date(2026, 11, 2, 12, 0, 0, 0, time.UTC)
+	expires := now.Add(time.Minute)
+	const (
+		alice   = "did:plc:alice"
+		bob     = "did:plc:bob"
+		charlie = "did:plc:charlie"
+	)
+	entries := []Entry{
+		{Subject: alice, Capability: Syndicate, Effect: Allow, Source: Stored},
+		{Subject: bob, Capability: Syndicate, Effect: Allow, Source: Stored, ExpiresAt: &expires},
+	}
+
+	openPolicy, err := NewSnapshot(Bootstrap{Authority: "did:web:node.example", Modes: map[Capability]Mode{Syndicate: Open}}, 1, entries, nil)
+	require.NoError(t, err)
+	require.True(t, openPolicy.CheckAt(charlie, Syndicate, now).Allowed)
+	require.False(t, openPolicy.HasExplicitAllowAt(charlie, Syndicate, now))
+	require.True(t, openPolicy.HasExplicitAllowAt(alice, Syndicate, now))
+	require.Equal(t, []string{alice, bob}, openPolicy.ExplicitAllowsAt(Syndicate, now))
+	require.Equal(t, []string{alice}, openPolicy.ExplicitAllowsAt(Syndicate, expires))
+	require.False(t, openPolicy.HasExplicitAllowAt(bob, Syndicate, expires))
+
+	deniedPolicy, err := NewSnapshot(Bootstrap{Authority: "did:web:node.example", Modes: map[Capability]Mode{Syndicate: Allowlist}}, 2,
+		append(entries, Entry{Subject: alice, Capability: Syndicate, Effect: Deny, Source: Stored}), nil)
+	require.NoError(t, err)
+	require.False(t, deniedPolicy.HasExplicitAllowAt(alice, Syndicate, now))
+	require.Equal(t, []string{bob}, deniedPolicy.ExplicitAllowsAt(Syndicate, now))
+
+	offPolicy, err := NewSnapshot(Bootstrap{Authority: "did:web:node.example", Modes: map[Capability]Mode{Syndicate: Off}}, 3, entries, nil)
+	require.NoError(t, err)
+	require.False(t, offPolicy.HasExplicitAllowAt(alice, Syndicate, now))
+	require.Empty(t, offPolicy.ExplicitAllowsAt(Syndicate, now))
+}

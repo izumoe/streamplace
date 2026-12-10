@@ -14,6 +14,9 @@ import (
 	"github.com/gorilla/websocket"
 	glex "github.com/streamplace/glex/runtime"
 	"github.com/stretchr/testify/require"
+	"stream.place/streamplace/pkg/access"
+	"stream.place/streamplace/pkg/accessctl"
+	"stream.place/streamplace/pkg/bus"
 	"stream.place/streamplace/pkg/config"
 	"stream.place/streamplace/pkg/gstinit"
 	"stream.place/streamplace/pkg/media"
@@ -288,4 +291,60 @@ func TestUntrustedRenditionDoesNotStopReplication(t *testing.T) {
 	err = r.feedRenditions(ctx, streamer.DID(), corrupt)
 	require.Error(t, err, "invalid media must remain fatal")
 	require.NotErrorIs(t, err, media.ErrUntrustedTranscoder)
+}
+
+func TestShouldSyndicateUsesAccessPolicyWithoutRepoFlag(t *testing.T) {
+	ctx := t.Context()
+	cli := &config.CLI{BroadcasterHost: "me.example", ServerHost: "me.example", DBURL: ":memory:"}
+	state, err := statedb.MakeDB(ctx, cli, nil, nil)
+	require.NoError(t, err)
+	sqlDB, err := state.DB.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, sqlDB.Close()) })
+
+	const did = "did:plc:carriedstreamer"
+	zero := 0
+	require.NoError(t, state.AddRepo(did, &zero))
+
+	// With mm == nil, shouldSyndicate falls back strictly to CLI policy (not state.GetRepo).
+	noMM := &WebsocketReplicator{cli: cli, state: state, latest: map[string]latestOrigin{}}
+	require.False(t, noMM.shouldSyndicate(did))
+	noMMWildcard := &WebsocketReplicator{
+		cli:    &config.CLI{BroadcasterHost: "me.example", ServerHost: "me.example", Syndicate: []string{"*"}},
+		state:  state,
+		latest: map[string]latestOrigin{},
+	}
+	require.True(t, noMMWildcard.shouldSyndicate(did))
+
+	ctl, err := accessctl.New(ctx, access.Bootstrap{
+		Authority: cli.ServerDID(),
+		Modes:     map[access.Capability]access.Mode{access.Syndicate: access.Allowlist},
+	}, state, bus.NewBus())
+	require.NoError(t, err)
+	mm := media.NewOffline(cli)
+	mm.Access = ctl
+	r := &WebsocketReplicator{cli: cli, mm: mm, state: state, latest: map[string]latestOrigin{}}
+
+	view := r.originViewForRow(statedb.BroadcastOrigin{
+		StreamerRepoDID: did, ServerDID: "did:web:other.example", UpdatedAt: time.Now(),
+	})
+	require.False(t, r.shouldSyndicate(did))
+	require.NoError(t, r.handleOriginMessage(ctx, view))
+	_, ok := r.latestFor(did)
+	require.False(t, ok, "denied origins must not be retained or pulled")
+
+	allow, err := ctl.Create(ctx, did, access.Syndicate, access.Allow, "", nil)
+	require.NoError(t, err)
+	require.True(t, r.shouldSyndicate(did))
+	require.Equal(t, mm.ShouldSyndicate(did), r.shouldSyndicate(did))
+
+	denial, err := ctl.Create(ctx, did, access.Syndicate, access.Deny, "blocked", nil)
+	require.NoError(t, err)
+	require.False(t, r.shouldSyndicate(did))
+
+	require.NoError(t, ctl.Delete(ctx, denial.ID))
+	require.True(t, r.shouldSyndicate(did))
+
+	require.NoError(t, ctl.Delete(ctx, allow.ID))
+	require.False(t, r.shouldSyndicate(did))
 }

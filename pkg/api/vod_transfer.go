@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"time"
 
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	"github.com/julienschmidt/httprouter"
@@ -32,15 +31,6 @@ type vodTransferRequest struct {
 	// DID is the account that owns a track in the blob; required alongside
 	// CID (and ignored when URI is set, since it's derived from the record).
 	DID string `json:"did,omitempty"`
-}
-
-// vodTransferHTTPClient is used for the (potentially long, multi-gigabyte)
-// blob fetch. No client-level timeout — the request context bounds it — but
-// a generous dial/handshake timeout so an unreachable source fails fast.
-var vodTransferHTTPClient = &http.Client{
-	Transport: &http.Transport{
-		ResponseHeaderTimeout: 30 * time.Second,
-	},
 }
 
 // HandleVODTransfer is the internal admin endpoint that pulls a VOD blob
@@ -86,7 +76,7 @@ func (a *StreamplaceAPI) HandleVODTransfer(ctx context.Context) httprouter.Handl
 
 		log.Log(reqCtx, "vod transfer requested", "source", req.Source, "uri", req.URI, "cid", contentCID, "did", did)
 
-		result, err := vod.TransferVOD(reqCtx, a.CLI, a.PlaybackStore, vodTransferHTTPClient, req.Source, contentCID, did)
+		result, err := vod.TransferVOD(reqCtx, a.CLI, a.PlaybackStore, nil, req.Source, contentCID, did)
 		if err != nil {
 			errors.WriteHTTPInternalServerError(w, "vod transfer failed", err)
 			return

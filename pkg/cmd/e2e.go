@@ -299,38 +299,26 @@ func runE2E(ctx context.Context, devEnvPath, httpsPDSHost, httpsStationHost stri
 	}()
 
 	// Create a test account on the local PDS.
-	xrpcc := &xrpc.Client{Host: env.PDSURL, Client: &aqhttp.TrustedClient}
 	uu, err := uuid.NewRandom()
 	if err != nil {
 		return err
 	}
 	handle := fmt.Sprintf("sp-%s.%s", uu.String()[:8], handleDomain)
-	email := fmt.Sprintf("%s@example.com", handle)
 	password := "test"
-	out, err := comatproto.ServerCreateAccount(ctx, xrpcc, &comatproto.ServerCreateAccount_Input{
-		Handle:   handle,
-		Email:    &email,
-		Password: &password,
-	})
+	out, xrpcc, err := createE2EAccount(ctx, env.PDSURL, handle, password)
 	if err != nil {
-		return fmt.Errorf("create account: %w", err)
+		return err
 	}
-	session, err := comatproto.ServerCreateSession(ctx, xrpcc, &comatproto.ServerCreateSession_Input{
-		Identifier: out.Handle,
-		Password:   password,
-	})
-	if err != nil {
-		return fmt.Errorf("create session: %w", err)
-	}
-	xrpcc = &xrpc.Client{
-		Host:   env.PDSURL,
-		Client: &aqhttp.TrustedClient,
-		Auth: &xrpc.AuthInfo{
-			Did:        out.Did,
-			AccessJwt:  session.AccessJwt,
-			RefreshJwt: session.RefreshJwt,
-			Handle:     out.Handle,
-		},
+	// A second account streams the same fixture but never gets a livestream
+	// record, so its stream stays pre-live. Create it before starting the node
+	// so SP_ALLOWED_STREAMS can approve its DID for ingest.
+	var preliveOut *comatproto.ServerCreateAccount_Output
+	var preliveClient *xrpc.Client
+	if !externalStream {
+		preliveOut, preliveClient, err = createE2EAccount(ctx, env.PDSURL, fmt.Sprintf("prelive-%s.%s", uu.String()[:8], handleDomain), password)
+		if err != nil {
+			return err
+		}
 	}
 
 	if env.LexiconDID != "" {
@@ -405,12 +393,18 @@ func runE2E(ctx context.Context, devEnvPath, httpsPDSHost, httpsStationHost stri
 		fmt.Sprintf("SP_BROADCASTER_HOST=%s", broadcasterHost),
 		fmt.Sprintf("SP_WEBSOCKET_URL=ws://%s", httpAddr),
 		fmt.Sprintf("SP_MOQ_URL=moqt://127.0.0.1:%d", moqPort),
+		// JIT indexing, like the dev launcher: flows exercise the Syndicate button.
+		"SP_INDEX_DEPTH=1",
 	}
 	if audioStems {
 		nodeEnv = append(nodeEnv, "SP_SYNDICATE="+out.Did)
 	}
 	if !unapprovedStream {
-		nodeEnv = append(nodeEnv, fmt.Sprintf("SP_ALLOWED_STREAMS=%s", out.Did))
+		allowedStreams := []string{out.Did}
+		if preliveOut != nil {
+			allowedStreams = append(allowedStreams, preliveOut.Did)
+		}
+		nodeEnv = append(nodeEnv, fmt.Sprintf("SP_ALLOWED_STREAMS=%s", strings.Join(allowedStreams, ",")))
 	}
 	if websocketReplication {
 		nodeEnv = append(nodeEnv, "SP_MOQ_ADDR=", "SP_MOQ_URL=", "SP_MOQ_RELAY_URL=")
@@ -497,18 +491,16 @@ func runE2E(ctx context.Context, devEnvPath, httpsPDSHost, httpsStationHost stri
 	}
 
 	// Register a stream key for the test account.
-	priv, pub, err := spkey.GenerateStreamKeyForDID(out.Did)
+	priv, err := registerE2EStreamKey(ctx, xrpcc, out.Did)
 	if err != nil {
-		return fmt.Errorf("generate stream key: %w", err)
+		return err
 	}
-	createdBy := "e2e"
-	streamKey := placestream.Key{
-		SigningKey: pub.DIDKey(),
-		CreatedAt:  time.Now().Format(util.ISO8601),
-		CreatedBy:  &createdBy,
-	}
-	if _, err := createRecord(ctx, xrpcc, "place.stream.key", out.Did, &streamKey); err != nil {
-		return fmt.Errorf("register stream key: %w", err)
+	var preliveKey string
+	if preliveOut != nil {
+		preliveKey, err = registerE2EStreamKey(ctx, preliveClient, preliveOut.Did)
+		if err != nil {
+			return err
+		}
 	}
 	// Turn debug recording on for the test account, whose sink is broken above:
 	// every stream session therefore attempts a recording that fails, which is
@@ -591,28 +583,12 @@ func runE2E(ctx context.Context, devEnvPath, httpsPDSHost, httpsStationHost stri
 	if !externalStream {
 		fixture = remote.RemoteFixture("3188c071b354f2e548d7f2d332699758e8e3ab1600280e5b07cb67eedc64f274/BigBuckBunny_1sGOP_240p30_NoBframes.mp4")
 		g.Go(func() error {
-			for {
-				select {
-				case <-streamCtx.Done():
-					return nil
-				default:
-				}
-				whip := &WHIPClient{
-					StreamKey: priv,
-					File:      fixture,
-					Endpoint:  fmt.Sprintf("http://%s", httpAddr),
-					Count:     1,
-				}
-				if err := whip.WHIP(streamCtx); err != nil && streamCtx.Err() == nil {
-					log.Log(streamCtx, "whip stream ended, restarting", "err", err)
-				}
-				// Brief pause between restarts so we don't spin on errors.
-				select {
-				case <-streamCtx.Done():
-					return nil
-				case <-time.After(500 * time.Millisecond):
-				}
-			}
+			return loopE2EIngest(streamCtx, fmt.Sprintf("http://%s", httpAddr), priv, fixture)
+		})
+	}
+	if preliveKey != "" {
+		g.Go(func() error {
+			return loopE2EIngest(streamCtx, fmt.Sprintf("http://%s", httpAddr), preliveKey, fixture)
 		})
 	}
 
@@ -621,8 +597,8 @@ func runE2E(ctx context.Context, devEnvPath, httpsPDSHost, httpsStationHost stri
 	// the local file the ingest loop is streaming, which tests upload through
 	// the app to get themselves a playable VOD. PDS_HTTP_URL is the PDS's own
 	// plain-HTTP listener, for host-side checks of the records it stores.
-	vars := fmt.Sprintf("SERVER_URL=http://%s\nSERVER2_URL=http://%s\nACCOUNT_HANDLE=%s\nACCOUNT_DID=%s\nACCOUNT_PASSWORD=%s\nVIDEO_URI=%s\nE2E_FIXTURE_MP4=%s\nPDS_HTTP_URL=%s\n",
-		httpAddr, peerAddr, out.Handle, out.Did, password, videoURI, fixture, env.PDSURL)
+	vars := fmt.Sprintf("SERVER_URL=http://%s\nSERVER2_URL=http://%s\nSERVER2_INTERNAL_URL=http://127.0.0.1:%d\nACCOUNT_HANDLE=%s\nACCOUNT_DID=%s\nACCOUNT_PASSWORD=%s\nVIDEO_URI=%s\nE2E_FIXTURE_MP4=%s\nPDS_HTTP_URL=%s\n",
+		httpAddr, peerAddr, peerInternalPort, out.Handle, out.Did, password, videoURI, fixture, env.PDSURL)
 	if audioStems {
 		peerOrigin, err := e2eAudioStemOrigin(filepath.Join(peerDataDir, "moq-tls", "tls.crt"), peerAddr, out.Did, peerMoqPort)
 		if err != nil {
@@ -646,10 +622,86 @@ func runE2E(ctx context.Context, devEnvPath, httpsPDSHost, httpsStationHost stri
 		vars += fmt.Sprintf("SERVER_HTTPS_URL=%s\nPDS_HTTPS_URL=%s\nE2E_PROXY_URL=%s\nE2E_TLS_SPKI=%s\nE2E_TLS_CA=%s\n",
 			tlsEnv.StationURL(), tlsEnv.PDSURL(), tlsEnv.ProxyURL(), tlsEnv.spki, tlsEnv.caPath)
 	}
+	if preliveOut != nil {
+		vars += fmt.Sprintf("PRELIVE_ACCOUNT_DID=%s\nPRELIVE_ACCOUNT_HANDLE=%s\nPRELIVE_ACCOUNT_PASSWORD=%s\n", preliveOut.Did, preliveOut.Handle, password)
+	}
 	fmt.Print(vars)
 
 	<-ctx.Done()
 	return g.Wait()
+}
+
+// createE2EAccount creates a PDS account and returns a client signed in as it.
+func createE2EAccount(ctx context.Context, pdsURL, handle, password string) (*comatproto.ServerCreateAccount_Output, *xrpc.Client, error) {
+	email := handle + "@example.com"
+	client := &xrpc.Client{Host: pdsURL, Client: &aqhttp.TrustedClient}
+	out, err := comatproto.ServerCreateAccount(ctx, client, &comatproto.ServerCreateAccount_Input{
+		Handle:   handle,
+		Email:    &email,
+		Password: &password,
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("create account: %w", err)
+	}
+	session, err := comatproto.ServerCreateSession(ctx, client, &comatproto.ServerCreateSession_Input{
+		Identifier: out.Handle,
+		Password:   password,
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("create session: %w", err)
+	}
+	client.Auth = &xrpc.AuthInfo{
+		Did:        out.Did,
+		AccessJwt:  session.AccessJwt,
+		RefreshJwt: session.RefreshJwt,
+		Handle:     out.Handle,
+	}
+	return out, client, nil
+}
+
+// registerE2EStreamKey publishes a new stream key for did and returns its private half.
+func registerE2EStreamKey(ctx context.Context, client *xrpc.Client, did string) (string, error) {
+	priv, pub, err := spkey.GenerateStreamKeyForDID(did)
+	if err != nil {
+		return "", fmt.Errorf("generate stream key: %w", err)
+	}
+	createdBy := "e2e"
+	streamKey := placestream.Key{
+		SigningKey: pub.DIDKey(),
+		CreatedAt:  time.Now().Format(util.ISO8601),
+		CreatedBy:  &createdBy,
+	}
+	if _, err := createRecord(ctx, client, "place.stream.key", did, &streamKey); err != nil {
+		return "", fmt.Errorf("register stream key: %w", err)
+	}
+	return priv, nil
+}
+
+// loopE2EIngest streams the fixture into endpoint until ctx ends, restarting
+// it whenever it stops so it outlasts any test run.
+func loopE2EIngest(ctx context.Context, endpoint, streamKey, fixture string) error {
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		default:
+		}
+		whip := &WHIPClient{
+			StreamKey: streamKey,
+			File:      fixture,
+			Endpoint:  endpoint,
+			Count:     1,
+		}
+		if err := whip.WHIP(ctx); err != nil && ctx.Err() == nil {
+			log.Log(ctx, "whip stream ended, restarting", "err", err)
+		}
+		// Brief pause between restarts so we don't spin on errors.
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
 }
 
 // publishLexicons writes this build's lexicons, OAuth permission sets

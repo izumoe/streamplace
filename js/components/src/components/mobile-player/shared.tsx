@@ -76,3 +76,9 @@ export function srcToUrl(
     };
   }, [props.src, props.selectedRendition, protocol, url, playbackSession]);
 }
+
+export function getVideoElement(videoRef: unknown): HTMLVideoElement | null {
+  return videoRef && typeof videoRef === "object" && "current" in videoRef
+    ? (videoRef as { current: HTMLVideoElement | null }).current
+    : null;
+}

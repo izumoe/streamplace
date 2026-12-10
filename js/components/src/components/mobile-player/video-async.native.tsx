@@ -88,6 +88,7 @@ export function NativeVideo(props?: {
   const setPlayTime = usePlayerStore((x) => x.setPlayTime);
   const setDuration = usePlayerStore((x) => x.setDuration);
   const setBufferedEnd = usePlayerStore((x) => x.setBufferedEnd);
+  const playbackRate = usePlayerStore((x) => x.playbackRate);
   const playTime = usePlayerStore((x) => x.playTime);
   const startTime = usePlayerStore((x) => x.startTime);
   const setTogglePlayPause = usePlayerStore((x) => x.setTogglePlayPause);
@@ -139,6 +140,10 @@ export function NativeVideo(props?: {
   useEffect(() => {
     player.volume = volume;
   }, [volume, player]);
+
+  useEffect(() => {
+    player.playbackRate = playbackRate;
+  }, [player, playbackRate]);
 
   useEffect(() => {
     statusRef.current = status;
@@ -236,6 +241,10 @@ export function NativeVideo(props?: {
         } else {
           setStatus(PlayerStatus.WAITING);
         }
+      }),
+      // Tells usePlaybackSession its sid may have been rejected.
+      player.addListener("statusChange", ({ status }) => {
+        if (status === "error") setStatus(PlayerStatus.ERROR);
       }),
     );
 

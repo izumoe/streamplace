@@ -247,6 +247,58 @@ func (s *Snapshot) CheckAt(did string, capability Capability, now time.Time) Dec
 
 func (s *Snapshot) Revision() uint64 { return s.revision }
 
+func (s *Snapshot) Snapshot() *Snapshot { return s }
+
+// HasExplicitAllow reports whether did holds an active explicit Allow entry for
+// capability without making open mode treat every DID as an explicit entry.
+func (s *Snapshot) HasExplicitAllow(did string, capability Capability) bool {
+	return s.HasExplicitAllowAt(did, capability, time.Now())
+}
+
+func (s *Snapshot) HasExplicitAllowAt(did string, capability Capability, now time.Time) bool {
+	setting, known := s.modes[capability]
+	if !known || setting.Mode == Off || did == "" {
+		return false
+	}
+	if !s.CheckAt(did, capability, now).Allowed {
+		return false
+	}
+	for _, entry := range s.byKey[entryKey{did, capability}] {
+		if entry.Effect == Allow && (entry.ExpiresAt == nil || now.Before(*entry.ExpiresAt)) {
+			return true
+		}
+	}
+	return false
+}
+
+// ExplicitAllows returns every subject with an active explicit Allow entry for capability.
+func (s *Snapshot) ExplicitAllows(capability Capability) []string {
+	return s.ExplicitAllowsAt(capability, time.Now())
+}
+
+func (s *Snapshot) ExplicitAllowsAt(capability Capability, now time.Time) []string {
+	setting, known := s.modes[capability]
+	if !known || setting.Mode == Off {
+		return nil
+	}
+	var subjects []string
+	seen := map[string]bool{}
+	for _, entry := range s.entries {
+		if entry.Capability != capability || entry.Effect != Allow {
+			continue
+		}
+		if entry.ExpiresAt != nil && !now.Before(*entry.ExpiresAt) {
+			continue
+		}
+		if seen[entry.Subject] || !s.CheckAt(entry.Subject, capability, now).Allowed {
+			continue
+		}
+		seen[entry.Subject] = true
+		subjects = append(subjects, entry.Subject)
+	}
+	return subjects
+}
+
 func (s *Snapshot) Mode(capability Capability) ModeSetting { return s.modes[capability] }
 
 func (s *Snapshot) Modes() map[Capability]Mode {

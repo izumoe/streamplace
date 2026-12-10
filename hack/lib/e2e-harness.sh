@@ -7,7 +7,8 @@
 #
 # The caller's cwd must be the repo root. On return the harness is up and its
 # variables are exported: SERVER_URL, SERVER2_URL (a second node that pulls
-# the stream from the first over MoQ), ACCOUNT_HANDLE, ACCOUNT_DID,
+# the stream from the first over MoQ), SERVER2_INTERNAL_URL (that node's
+# internal admin API), ACCOUNT_HANDLE, ACCOUNT_DID,
 # ACCOUNT_PASSWORD, VIDEO_URI (the account's test VOD), E2E_FIXTURE_MP4 (the
 # local file the harness streams into the node), PDS_HTTP_URL (the PDS's
 # plain-HTTP listener, for checking stored records from the host), and in
@@ -104,8 +105,9 @@ e2e_harness_start() {
   fi
   # shellcheck disable=SC1090
   . "$E2E_ENVFILE"
-  export SERVER_URL SERVER2_URL ACCOUNT_HANDLE ACCOUNT_DID ACCOUNT_PASSWORD VIDEO_URI
+  export SERVER_URL SERVER2_URL SERVER2_INTERNAL_URL ACCOUNT_HANDLE ACCOUNT_DID ACCOUNT_PASSWORD VIDEO_URI
   export E2E_FIXTURE_MP4 PDS_HTTP_URL
+  export PRELIVE_ACCOUNT_DID PRELIVE_ACCOUNT_HANDLE PRELIVE_ACCOUNT_PASSWORD
   export E2E_UNAPPROVED_STREAM SERVER_INTERNAL_URL
   export E2E_STREAM_KEY
   export E2E_PEER_MOQ_URL

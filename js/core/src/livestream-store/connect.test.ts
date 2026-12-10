@@ -305,9 +305,17 @@ it("drops stale chat on reconnect so restrictions missed offline cannot survive 
   store.setState({
     replyToMessage: message,
     chatDraft: "unfinished reply",
-    pinnedComment: { message } as NonNullable<
-      ReturnType<typeof store.getState>["pinnedComment"]
-    >,
+    pinnedComment: {
+      uri: "at://did:plc:streamer/place.stream.chat.pinnedRecord/1" as const,
+      cid: "pin-cid",
+      indexedAt: message.indexedAt,
+      record: {
+        $type: "place.stream.chat.pinnedRecord",
+        pinnedMessage: message.uri,
+        createdAt: message.record.createdAt,
+      },
+      message,
+    },
   });
   ws.onclose!();
   expect(store.getState().chat).toEqual([]);
@@ -376,7 +384,17 @@ it("clears cached chat on deliberate disconnect and on a new connection with the
     chatIndex: before.chatIndex,
     authors: before.authors,
     replyToMessage: message,
-    pinnedComment: { message } as NonNullable<typeof before.pinnedComment>,
+    pinnedComment: {
+      uri: "at://did:plc:streamer/place.stream.chat.pinnedRecord/1" as const,
+      cid: "pin-cid",
+      indexedAt: message.indexedAt,
+      record: {
+        $type: "place.stream.chat.pinnedRecord" as const,
+        pinnedMessage: message.uri,
+        createdAt: message.record.createdAt,
+      },
+      message,
+    },
   };
   store.setState({ ...cached, chatDraft: "keep my reply" });
   connection.disconnect();

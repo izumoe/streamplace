@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"net"
 	"net/http"
 	"strings"
@@ -15,6 +14,7 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/julienschmidt/httprouter"
 	"stream.place/streamplace/pkg/appbsky"
+	"stream.place/streamplace/pkg/constants"
 
 	apierrors "stream.place/streamplace/pkg/errors"
 	"stream.place/streamplace/pkg/log"
@@ -287,8 +287,11 @@ func (a *StreamplaceAPI) HandleWebsocket(ctx context.Context) httprouter.Handle 
 					if bp.DisplayName != nil && *bp.DisplayName != "" {
 						p["displayName"] = *bp.DisplayName
 					}
+					if bp.Pronouns != nil {
+						p["pronouns"] = *bp.Pronouns
+					}
 					if bp.Avatar != nil {
-						p["avatar"] = fmt.Sprintf("https://cdn.bsky.app/img/avatar/plain/%s/%s@jpeg", repoDID, bp.Avatar.Ref.String())
+						p["avatar"] = constants.BskyCDNURL("avatar", repoDID, bp.Avatar.Ref.String())
 					}
 				}
 				// The streamer's verified badge comes from the same place as
@@ -344,6 +347,7 @@ func (a *StreamplaceAPI) HandleWebsocket(ctx context.Context) httprouter.Handle 
 				log.Error(ctx, "could not marshal livestream", "error", err)
 				return
 			}
+			a.ATSync.DecorateAuthorProfile(ctx, &lsv.Author)
 			initialBurst <- lsv
 		}()
 

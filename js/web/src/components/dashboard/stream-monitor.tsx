@@ -1,4 +1,6 @@
+import { useLivenessState } from "@/hooks/use-liveness-state";
 import { captureError } from "@/lib/log";
+import { useStore as useAppStore } from "@/lib/store";
 import { getStreamplaceUrl } from "@/lib/streamplace-url";
 import type { LivestreamStore } from "@streamplace/core";
 import { Eye, EyeOff, Radio, Wifi, WifiOff } from "lucide-react";
@@ -31,8 +33,11 @@ export function StreamMonitorWidget({
   );
 
   const [visible, setVisible] = useState(true);
+  const liveness = useLivenessState(store);
+  const pdsAgent = useAppStore((s) => s.pdsAgent);
 
   const isLive = !!state.livestream;
+  const canPreview = isLive || liveness === "live";
   const title = state.livestream?.record?.title || null;
 
   const playlistUrl = useMemo(
@@ -65,7 +70,7 @@ export function StreamMonitorWidget({
     <div className="flex h-full flex-col overflow-hidden rounded-b-lg border border-(--color-border) bg-(--color-bg-elevated)">
       {/* Video area */}
       <div className="relative h-full w-full flex-1 bg-black">
-        {visible && isLive ? (
+        {visible && canPreview ? (
           <Player
             src={playlistUrl}
             poster={thumbnailUrl}
@@ -75,10 +80,11 @@ export function StreamMonitorWidget({
               captureError(message, { user, source: "stream-monitor" })
             }
             isStreamer={true}
+            pdsAgent={pdsAgent}
           />
         ) : (
           <div className="absolute inset-0 flex items-center justify-center">
-            {isLive ? (
+            {canPreview ? (
               <img
                 src={thumbnailUrl}
                 alt=""

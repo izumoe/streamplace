@@ -677,7 +677,10 @@ function ProfileCardContent({
                 {name !== handle ? name : formatHandleWithAt(identity)}
               </div>
               {pronouns && (
-                <span className="min-w-0 text-sm break-words text-(--color-fg-muted)">
+                <span
+                  data-testid="chat-profile-pronouns"
+                  className="min-w-0 text-sm break-words text-(--color-fg-muted)"
+                >
                   {pronouns}
                 </span>
               )}

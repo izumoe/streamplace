@@ -124,6 +124,7 @@ export function BottomMetadata({
     handleStr,
     streamerName,
     streamerSubtitle,
+    pronouns,
   } = useStreamMeta();
   const { theme } = useTheme();
 
@@ -200,6 +201,16 @@ export function BottomMetadata({
                 {streamerName}
               </Text>
             </Pressable>
+            {pronouns ? (
+              <Text
+                testID="stream-pronouns"
+                numberOfLines={1}
+                size="sm"
+                color="muted"
+              >
+                {pronouns}
+              </Text>
+            ) : null}
             {streamerSubtitle ? (
               <Text numberOfLines={1} size="sm" color="muted">
                 {streamerSubtitle}
@@ -321,6 +332,7 @@ function useStreamMeta() {
   const streamerSubtitle = [displayName ? handleStr : null, activityLabel]
     .filter(Boolean)
     .join("  ·  ");
+  const pronouns = profile?.pronouns?.trim();
 
   return {
     profile,
@@ -338,6 +350,7 @@ function useStreamMeta() {
     handleStr,
     streamerName,
     streamerSubtitle,
+    pronouns,
   };
 }
 
@@ -361,6 +374,7 @@ function CompactStreamInfo() {
     contentWarnings,
     contentRights,
     handleStr,
+    pronouns,
   } = useStreamMeta();
 
   const [expanded, setExpanded] = useState(false);
@@ -480,6 +494,16 @@ function CompactStreamInfo() {
               {handleStr}
             </Text>
           </Pressable>
+          {pronouns ? (
+            <Text
+              testID="stream-pronouns"
+              numberOfLines={1}
+              size="sm"
+              color="muted"
+            >
+              {pronouns}
+            </Text>
+          ) : null}
           {did && profile && (
             <FollowButton streamerDID={profile.did} currentUserDID={did} />
           )}

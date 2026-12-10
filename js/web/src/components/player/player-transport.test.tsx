@@ -330,3 +330,39 @@ it.each([undefined, 0, 7])(
     }
   },
 );
+
+it("skips MoQ for owner preview so pre-live playback carries owner session controls", async () => {
+  vi.stubGlobal("isSecureContext", true);
+  for (const api of [
+    "WebTransport",
+    "VideoDecoder",
+    "AudioDecoder",
+    "AudioContext",
+  ]) {
+    vi.stubGlobal(api, class {});
+  }
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  try {
+    await act(async () =>
+      root.render(
+        <FullscreenProvider>
+          <Player
+            src="https://node.example/xrpc/place.stream.playback.getLivePlaylist?streamer=did:plc:alice"
+            isStreamer
+            active
+          />
+        </FullscreenProvider>,
+      ),
+    );
+    expect(
+      container
+        .querySelector("[data-playback-transport]")
+        ?.getAttribute("data-playback-transport"),
+    ).toBe("webrtc");
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+  }
+});

@@ -49,6 +49,7 @@ import (
 	"stream.place/streamplace/pkg/replication/websocketrep"
 	"stream.place/streamplace/pkg/rtmps"
 	"stream.place/streamplace/pkg/spmetrics"
+	"stream.place/streamplace/pkg/sptls"
 	"stream.place/streamplace/pkg/statedb"
 	"stream.place/streamplace/pkg/storage"
 	"stream.place/streamplace/pkg/upload"
@@ -181,6 +182,8 @@ func runMain(ctx context.Context, build *config.BuildFlags, platformJobs []jobFu
 		"runtime.GOOS", runtime.GOOS,
 		"runtime.GOARCH", runtime.GOARCH,
 		"runtime.Version", runtime.Version())
+
+	sptls.SetStrict(cli.StrictPQTLS)
 
 	muxl.Configure(
 		uint64(cli.MuxlInitialMemoryMB)*1024*1024,
@@ -523,6 +526,12 @@ func runMain(ctx context.Context, build *config.BuildFlags, platformJobs []jobFu
 			return "", "", fmt.Errorf("finalize-livestream-vod: no VOD store configured")
 		}
 		return vod.PublishVideo(ctx, state, vodStore, t.RepoDID, t.UploadID, t.Publish.Record())
+	})
+	state.SetStoryboardGenerator(func(ctx context.Context, cid string) error {
+		if vodStore == nil {
+			return fmt.Errorf("vod-storyboard: no VOD store configured")
+		}
+		return vod.GenerateStoryboard(ctx, vodStore, cid)
 	})
 	// View-count aggregator runs the log → record pipeline for one
 	// window. Same function-pointer pattern as the VOD processor so
@@ -1015,13 +1024,13 @@ func runVODTest(ctx context.Context, path string) error {
 	}
 	fmt.Printf("vod-test: pipeline OK in %s, duration=%dms, output=%d bytes\n", elapsed, result.DurationMS, outBytes)
 	if result.Video != nil {
-		fmt.Printf("  video: codec=%s %dx%d fps=%d/%d\n",
-			result.Video.Codec, result.Video.Width, result.Video.Height,
+		fmt.Printf("  video track %d: codec=%s %dx%d fps=%d/%d\n",
+			result.Video.TrackID, result.Video.Codec, result.Video.Width, result.Video.Height,
 			result.Video.FPSNum, result.Video.FPSDen)
 	}
-	if result.Audio != nil {
-		fmt.Printf("  audio: codec=%s rate=%d channels=%d\n",
-			result.Audio.Codec, result.Audio.Rate, result.Audio.Channels)
+	for _, a := range result.Audio {
+		fmt.Printf("  audio track %d: codec=%s rate=%d channels=%d\n",
+			a.TrackID, a.Codec, a.Rate, a.Channels)
 	}
 	return nil
 }
@@ -1412,6 +1421,14 @@ func runSync(ctx context.Context, build *config.BuildFlags, cmd *urfavecli.Comma
 		Model:      mod,
 		StatefulDB: state,
 		Bus:        bus.NewBus(),
+	}
+	if bootstrap, err := cli.AccessBootstrap(); err == nil && bootstrap.Authority != "" {
+		accessController, err := accessctl.New(ctx, bootstrap, state, nil)
+		if err != nil {
+			return err
+		}
+		state.Access = accessController
+		atsync.Access = accessController
 	}
 	// A sweep that could not sync a single repo is a broken node and exits
 	// nonzero; anything less than that heals on the next run, so it is logged

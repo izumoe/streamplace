@@ -1,9 +1,7 @@
 package vod
 
 import (
-	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -15,7 +13,6 @@ import (
 	"stream.place/streamplace/pkg/blob"
 	"stream.place/streamplace/pkg/config"
 	"stream.place/streamplace/pkg/log"
-	"stream.place/streamplace/pkg/muxl"
 	s3pkg "stream.place/streamplace/pkg/s3"
 	"stream.place/streamplace/pkg/statedb"
 )
@@ -145,32 +142,6 @@ func FinalizeLivestreamVOD(ctx context.Context, cli *config.CLI, state *statedb.
 	span.SetStatus(codes.Ok, "")
 	log.Log(ctx, "livestream VOD finalized", "muxlCid", muxlCID, "blobSize", blobSize, "objects", len(keys), "duration_ms", probe.DurationMS)
 	return muxlCID, nil
-}
-
-// captureInitHeader synthesizes the per-stream init segment (ftyp+moov) from
-// the first recorded object via `muxl wrap --init-only`. The live objects are
-// bare canonical segments whose embedded catalogs carry everything needed to
-// derive the init; prepending this header to their concatenation yields the
-// proven [init][segments…] VOD blob shape.
-//
-// RunMuxlWrapInit writes straight to a buffer (no event channel), so — unlike
-// an unwrap pass — there's no stdout pipe to back up and no mid-stream cancel,
-// which is what previously deadlocked here.
-func captureInitHeader(ctx context.Context, store blob.Store, key string) ([]byte, error) {
-	r, err := store.Open(ctx, key)
-	if err != nil {
-		return nil, fmt.Errorf("open first object %s: %w", key, err)
-	}
-	defer r.Close()
-
-	var buf bytes.Buffer
-	if err := muxl.RunMuxlWrapInit(ctx, io.NewSectionReader(r, 0, r.Size()), &buf); err != nil {
-		return nil, fmt.Errorf("synthesize init header: %w", err)
-	}
-	if buf.Len() == 0 {
-		return nil, errors.New("muxl produced an empty init header")
-	}
-	return buf.Bytes(), nil
 }
 
 // assembleContentBlob writes header ++ objects to contentKey. For an S3 store

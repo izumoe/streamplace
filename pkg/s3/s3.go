@@ -147,8 +147,8 @@ var MaxOpenObjectAge = DefaultCutoverEvery + 2*time.Minute
 // NewS3Uploader creates a new S3Uploader. keyPrefix is prepended to every
 // object key (typically the streamer DID + "/"). userDID is passed through
 // to the Recorder so uploads can be attributed to a user. recorder may be
-// nil to disable persistence. Starts the muxl Concatenator and a background
-// goroutine that reads processed segments and uploads them.
+// nil to disable persistence. Starts a background goroutine that batches
+// uploaded segments and flushes them as multipart parts.
 func NewS3Uploader(cfg Config, userDID, keyPrefix string, cutoverEvery time.Duration, recorder Recorder) *S3Uploader {
 	return newS3Uploader(NewClient(cfg), cfg.Bucket, userDID, keyPrefix, cutoverEvery, recorder)
 }

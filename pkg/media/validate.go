@@ -207,13 +207,16 @@ func (mm *MediaManager) validateSource(ctx context.Context, buf []byte, local bo
 		}
 	}
 
+	var allowedBroadcasters []string
 	if meta.MetadataConfiguration != nil && meta.MetadataConfiguration.DistributionPolicy != nil {
-		allowedBroadcasters := meta.MetadataConfiguration.DistributionPolicy.AllowedBroadcasters
-		if allowedBroadcasters != nil {
-			if !slices.Contains(allowedBroadcasters, "*") && !slices.Contains(allowedBroadcasters, fmt.Sprintf("did:web:%s", mm.cli.BroadcasterHost)) {
-				return nil, nil, fmt.Errorf("broadcaster %s is not allowed to distribute content. Allowed broadcasters: %v", fmt.Sprintf("did:web:%s", mm.cli.BroadcasterHost), allowedBroadcasters)
-			}
-		}
+		allowedBroadcasters = meta.MetadataConfiguration.DistributionPolicy.AllowedBroadcasters
+	}
+	allowed := constants.DefaultAllowEveryoneToDistribute
+	if allowedBroadcasters != nil {
+		allowed = slices.Contains(allowedBroadcasters, constants.AllBroadcasters) || slices.Contains(allowedBroadcasters, fmt.Sprintf("did:web:%s", mm.cli.BroadcasterHost))
+	}
+	if !allowed {
+		return nil, nil, fmt.Errorf("broadcaster %s is not allowed to distribute content. Allowed broadcasters: %v", fmt.Sprintf("did:web:%s", mm.cli.BroadcasterHost), allowedBroadcasters)
 	}
 
 	var repoDID, signingKeyDID string

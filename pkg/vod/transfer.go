@@ -1,19 +1,24 @@
 package vod
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"sort"
 	"strings"
+	"time"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 
+	"stream.place/streamplace/pkg/aqhttp"
 	"stream.place/streamplace/pkg/bdasl"
 	"stream.place/streamplace/pkg/blob"
 	"stream.place/streamplace/pkg/config"
@@ -45,23 +50,6 @@ type TransferResult struct {
 	Downloaded bool `json:"downloaded"`
 }
 
-// NOTE (flat-MP4 / MUXL-CID migration): TransferVOD has NOT yet been ported
-// to the flat-MP4 content model and will fail-safe (CID mismatch, nothing
-// stored) on VODs produced by the current finalize/ProcessVOD path. Two
-// things break against a [flat-header][fragments] blob keyed by MUXL CID:
-//  1. downloadContentBlob hashes the whole downloaded blob and compares to
-//     contentCID, but contentCID is now BDASL(fragments) alone — the header
-//     makes the whole-blob hash differ, so verification always mismatches.
-//  2. regenerateSidecars runs `muxl unwrap` over the blob, but a flat
-//     presentation MP4 (ftyp+moov+co64) isn't a MUXL wrapper unwrap can read,
-//     and it uses the leading-init metafile builder (wrong offset base).
-//
-// The fix needs the receiver to recover the bare fragments from the blob
-// (strip the flat header) before hashing/unwrapping. Since box-walking should
-// live in muxl (not here), this awaits either a muxl "strip flat header" /
-// "unwrap flat" capability or a wire-protocol change (e.g. transfer the bare
-// fragments, or ship FlatHeaderSize alongside). Tracked as a follow-up.
-//
 // TransferVOD pulls a content-addressed VOD blob from a remote Streamplace
 // node into this node's playback store, regenerates the playback sidecars
 // (metafile + per-track init segments) locally from the blob, and publishes
@@ -104,7 +92,7 @@ func TransferVOD(ctx context.Context, cli *config.CLI, store blob.Store, httpCli
 		return nil, fmt.Errorf("invalid source base URL %q", sourceBaseURL)
 	}
 	if httpClient == nil {
-		httpClient = http.DefaultClient
+		httpClient = defaultTransferHTTPClient()
 	}
 
 	key := BlobsPrefix + contentCID + ".mp4"
@@ -136,7 +124,7 @@ func TransferVOD(ctx context.Context, cli *config.CLI, store blob.Store, httpCli
 		return nil, fmt.Errorf("regenerate sidecars: %w", err)
 	}
 
-	if err := publishOrigin(ctx, cli, contentCID, size, transferMimeType); err != nil {
+	if err := PublishOrigin(ctx, cli, contentCID, size, transferMimeType); err != nil {
 		span.RecordError(err)
 		span.SetStatus(codes.Error, "origin")
 		return nil, fmt.Errorf("publish origin: %w", err)
@@ -165,6 +153,73 @@ func TransferVOD(ctx context.Context, cli *config.CLI, store blob.Store, httpCli
 	}, nil
 }
 
+func defaultTransferHTTPClient() *http.Client {
+	tr := aqhttp.NewTrustedTransport()
+	if base, ok := tr.Base.(*http.Transport); ok {
+		base.ResponseHeaderTimeout = 30 * time.Second
+	}
+	return &http.Client{Transport: tr}
+}
+
+type metaStreamResult struct {
+	cid       string
+	size      int64
+	foundMDAT bool
+	phys      []byte
+	err       error
+}
+
+type blobHeaderInfo struct {
+	foundMDAT bool
+}
+
+// openFragmentTail skips top-level MP4 header boxes until the fragment stream:
+// right after the flat outer mdat header, or at the first segment box for
+// legacy [init][segments] blobs.
+func openFragmentTail(r io.Reader) (io.Reader, blobHeaderInfo, error) {
+	var offset int64
+	var hdr [8]byte
+	var hdr16 [16]byte
+	for {
+		if _, err := io.ReadFull(r, hdr[:]); err != nil {
+			return nil, blobHeaderInfo{}, fmt.Errorf("read box header at %d: %w", offset, err)
+		}
+		size32 := uint64(binary.BigEndian.Uint32(hdr[0:4]))
+		boxType := string(hdr[4:8])
+		rawHdr := hdr[:]
+		boxSize := size32
+		if size32 == 1 {
+			copy(hdr16[:8], hdr[:])
+			if _, err := io.ReadFull(r, hdr16[8:16]); err != nil {
+				return nil, blobHeaderInfo{}, fmt.Errorf("read extended box size for %q at %d: %w", boxType, offset, err)
+			}
+			boxSize = binary.BigEndian.Uint64(hdr16[8:16])
+			if boxSize < 16 {
+				return nil, blobHeaderInfo{}, fmt.Errorf("invalid extended box size %d for %q at %d", boxSize, boxType, offset)
+			}
+			rawHdr = hdr16[:]
+		} else if size32 != 0 && size32 < 8 {
+			return nil, blobHeaderInfo{}, fmt.Errorf("invalid box size %d for %q at %d", size32, boxType, offset)
+		}
+
+		switch boxType {
+		case "mdat":
+			return r, blobHeaderInfo{foundMDAT: true}, nil
+		case "moof", "uuid", "styp", "emsg", "sidx":
+			return io.MultiReader(bytes.NewReader(append([]byte(nil), rawHdr...)), r), blobHeaderInfo{foundMDAT: false}, nil
+		default:
+			if boxSize == 0 || boxSize > math.MaxInt64 {
+				return nil, blobHeaderInfo{}, fmt.Errorf("box %q has unusable size %d before fragments at %d", boxType, boxSize, offset)
+			}
+			payload := int64(boxSize) - int64(len(rawHdr))
+			if _, err := io.CopyN(io.Discard, r, payload); err != nil {
+				return nil, blobHeaderInfo{}, fmt.Errorf("skip box %q at %d: %w", boxType, offset, err)
+			}
+			offset += int64(boxSize)
+		}
+	}
+}
+
 // existingBlobSize returns the size of the blob at key, or blob.ErrNotFound
 // (unwrapped via errors.Is by the caller) if it isn't present.
 func existingBlobSize(ctx context.Context, store blob.Store, key string) (int64, error) {
@@ -176,10 +231,144 @@ func existingBlobSize(ctx context.Context, store blob.Store, key string) (int64,
 	return r.Size(), nil
 }
 
+// analyzeContentStream verifies contentCID and builds playback sidecars (writing
+// per-track init blobs) in one pass over src while copying bytes into sink.
+// For flat [flat-header][fragments] blobs it hashes the physical fragment bytes
+// inside mdat and records physical segment byte ranges via RunMuxlMetafiles; for
+// legacy [init][segments] blobs it verifies the whole-file CID.
+func analyzeContentStream(ctx context.Context, store blob.Store, src io.Reader, sink io.Writer, contentCID string) (*Metafile, int64, error) {
+	whole := bdasl.NewWriter()
+	unwrapPR, unwrapPW := io.Pipe()
+	metaPR, metaPW := io.Pipe()
+
+	type unwrapOutcome struct {
+		mb      *metafileBuilder
+		initLen int64
+		err     error
+	}
+	unwrapCh := make(chan unwrapOutcome, 1)
+	go func() {
+		mb := newFragmentMetafileBuilder(ctx, store)
+		eventCh := make(chan *muxl.MuxlEvent, 16)
+		prodErr := make(chan error, 1)
+		go func() {
+			err := muxl.RunMuxlUnwrapEvents(ctx, unwrapPR, eventCh)
+			close(eventCh)
+			_ = unwrapPR.CloseWithError(err)
+			prodErr <- err
+		}()
+		var initLen int64
+		var obsErr error
+		for ev := range eventCh {
+			if ev.Type == "init" && initLen == 0 {
+				initLen = int64(len(ev.Data))
+			}
+			if e := mb.Observe(ev, sortedTrackIDs(ev)); e != nil && obsErr == nil {
+				obsErr = e
+			}
+		}
+		err := <-prodErr
+		if err == nil {
+			err = obsErr
+		} else if obsErr != nil {
+			err = errors.Join(err, obsErr)
+		}
+		unwrapCh <- unwrapOutcome{mb: mb, initLen: initLen, err: err}
+	}()
+
+	metaCh := make(chan metaStreamResult, 1)
+	go func() {
+		var err error
+		defer func() { _ = metaPR.CloseWithError(err) }()
+		tail, hdr, herr := openFragmentTail(metaPR)
+		if herr != nil {
+			err = herr
+			metaCh <- metaStreamResult{err: err}
+			return
+		}
+		if !hdr.foundMDAT {
+			_, err = io.Copy(io.Discard, tail)
+			metaCh <- metaStreamResult{foundMDAT: false, err: err}
+			return
+		}
+		fragHasher := bdasl.NewWriter()
+		fragCounter := &countingWriter{}
+		var phys bytes.Buffer
+		tee := io.TeeReader(tail, io.MultiWriter(fragHasher, fragCounter))
+		err = muxl.RunMuxlMetafiles(ctx, tee, &phys)
+		if err == nil {
+			_, err = io.Copy(io.Discard, tee)
+		}
+		metaCh <- metaStreamResult{
+			cid:       fragHasher.CID(),
+			size:      fragCounter.load(),
+			foundMDAT: true,
+			phys:      phys.Bytes(),
+			err:       err,
+		}
+	}()
+
+	n, copyErr := io.Copy(io.MultiWriter(sink, whole, unwrapPW, metaPW), src)
+	_ = unwrapPW.CloseWithError(copyErr)
+	_ = metaPW.CloseWithError(copyErr)
+
+	unw := <-unwrapCh
+	metaRes := <-metaCh
+	if copyErr != nil {
+		if ctx.Err() != nil {
+			return nil, 0, ctx.Err()
+		}
+		return nil, 0, fmt.Errorf("stream blob to store: %w", copyErr)
+	}
+	if ctx.Err() != nil {
+		return nil, 0, ctx.Err()
+	}
+
+	wholeCID := whole.CID()
+	switch {
+	case metaRes.foundMDAT && metaRes.err == nil && metaRes.cid == contentCID:
+		if unw.err != nil {
+			return nil, 0, fmt.Errorf("verify blob: %w", unw.err)
+		}
+		meta := unw.mb.Finalize(contentCID, metaRes.size)
+		if err := applyPhysicalMetafiles(meta, metaRes.phys, metaRes.size); err != nil {
+			return nil, 0, fmt.Errorf("physical metafile: %w", err)
+		}
+		if metaRes.size > n {
+			return nil, 0, fmt.Errorf("canonical fragments (%d bytes) exceed blob size (%d)", metaRes.size, n)
+		}
+		meta.FlatHeaderSize = n - metaRes.size
+		return meta, n, nil
+
+	case !metaRes.foundMDAT && metaRes.err == nil && wholeCID == contentCID:
+		if unw.err != nil {
+			return nil, 0, fmt.Errorf("verify blob: %w", unw.err)
+		}
+		if unw.initLen == 0 {
+			return nil, 0, fmt.Errorf("legacy blob %s has no leading init segment", contentCID)
+		}
+		meta := unw.mb.Finalize(contentCID, n)
+		for tid, tr := range meta.Tracks {
+			for i := range tr.Segments {
+				tr.Segments[i].Offset += unw.initLen
+			}
+			meta.Tracks[tid] = tr
+		}
+		return meta, n, nil
+
+	case unw.err != nil:
+		return nil, 0, fmt.Errorf("verify blob: %w", unw.err)
+	case metaRes.err != nil:
+		return nil, 0, fmt.Errorf("verify fragment stream: %w", metaRes.err)
+	default:
+		return nil, 0, fmt.Errorf("CID mismatch: source served a blob with canonical-fragment CID %s and whole-file CID %s, expected %s (%d bytes)", metaRes.cid, wholeCID, contentCID, n)
+	}
+}
+
 // downloadContentBlob streams the blob from the source node's getVideoBlob
-// endpoint into the store, hashing as it goes. The store write is only
-// Completed (made visible) once the running hash matches contentCID, so a
-// source that serves the wrong or corrupt bytes leaves nothing behind.
+// endpoint into the store, verifying its CID and building its playback sidecars
+// (per-track init blobs and metafile JSON) in a single pass. The store write
+// is only Completed once verification passes.
 func downloadContentBlob(ctx context.Context, httpClient *http.Client, store blob.Store, base *url.URL, key, contentCID, did string) (int64, error) {
 	endpoint := strings.TrimRight(base.String(), "/") + "/xrpc/place.stream.playback.getVideoBlob"
 	u, err := url.Parse(endpoint)
@@ -210,29 +399,22 @@ func downloadContentBlob(ctx context.Context, httpClient *http.Client, store blo
 	// mismatch or copy error discards the partial blob.
 	defer w.Close()
 
-	hasher := bdasl.NewWriter()
-	n, err := io.Copy(io.MultiWriter(w, hasher), resp.Body)
+	meta, n, err := analyzeContentStream(ctx, store, resp.Body, w, contentCID)
 	if err != nil {
-		return 0, fmt.Errorf("stream blob to store: %w", err)
-	}
-	if got := hasher.CID(); got != contentCID {
-		return 0, fmt.Errorf("CID mismatch: source served %s, expected %s (%d bytes)", got, contentCID, n)
+		return 0, err
 	}
 	if err := w.Complete(); err != nil {
 		return 0, fmt.Errorf("complete store write: %w", err)
+	}
+	if err := writeMetafile(ctx, store, contentCID, meta); err != nil {
+		return 0, fmt.Errorf("write metafile: %w", err)
 	}
 	log.Log(ctx, "vod transfer: downloaded content blob", "cid", contentCID, "bytes", n, "source", base.Redacted())
 	return n, nil
 }
 
 // ensureSidecars returns the playback sidecars for an already-stored
-// content blob, regenerating them only if they're not already present. The
-// sidecars are a deterministic function of the (CID-verified) content blob,
-// so an existing metafile is necessarily correct — and since the builder
-// writes the per-track init blobs before the metafile, a present metafile
-// implies the inits are present too. This fast path matters because
-// re-deriving is a full `muxl unwrap` pass over a blob that can be many
-// gigabytes; an idempotent re-run shouldn't pay for it twice.
+// content blob, regenerating them only if they're not already present.
 func ensureSidecars(ctx context.Context, store blob.Store, contentCID string, size int64) (*Metafile, []string, error) {
 	meta, err := readMetafile(ctx, store, contentCID)
 	if err == nil {
@@ -246,11 +428,7 @@ func ensureSidecars(ctx context.Context, store blob.Store, contentCID string, si
 }
 
 // regenerateSidecars rebuilds the playback sidecars for an already-stored
-// content blob: the per-track init segments and the metafile JSON. It feeds
-// the stored blob through `muxl unwrap --events` (which re-derives the
-// per-track event stream byte-for-byte) into the same metafileBuilder the
-// processing pipeline uses, so the regenerated sidecars are identical to
-// what the originating node produced.
+// content blob via analyzeContentStream.
 func regenerateSidecars(ctx context.Context, store blob.Store, contentCID string, size int64) (*Metafile, []string, error) {
 	r, err := store.Open(ctx, BlobsPrefix+contentCID+".mp4")
 	if err != nil {
@@ -258,42 +436,13 @@ func regenerateSidecars(ctx context.Context, store blob.Store, contentCID string
 	}
 	defer r.Close()
 
-	mb := newMetafileBuilder(ctx, store)
-
-	// RunMuxlUnwrapEvents writes events synchronously and does not close
-	// the channel (the caller owns it), so the producer runs in its own
-	// goroutine while we drain on this one.
-	eventCh := make(chan *muxl.MuxlEvent, 16)
-	producerErr := make(chan error, 1)
-	go func() {
-		producerErr <- muxl.RunMuxlUnwrapEvents(ctx, io.NewSectionReader(r, 0, size), eventCh)
-		close(eventCh)
-	}()
-
-	var obsErr error
-	for ev := range eventCh {
-		if e := mb.Observe(ev); e != nil && obsErr == nil {
-			obsErr = e
-		}
-	}
-	if perr := <-producerErr; perr != nil {
-		return nil, nil, fmt.Errorf("muxl unwrap: %w", perr)
-	}
-	if obsErr != nil {
-		return nil, nil, fmt.Errorf("metafile build: %w", obsErr)
-	}
-	// `muxl unwrap` returns nil (not an error) when the context is
-	// cancelled mid-stream, which would otherwise let a truncated event
-	// stream produce a partial metafile. Refuse to publish that.
-	if err := ctx.Err(); err != nil {
+	meta, _, err := analyzeContentStream(ctx, store, io.NewSectionReader(r, 0, size), io.Discard, contentCID)
+	if err != nil {
 		return nil, nil, err
 	}
-
-	meta := mb.Finalize(contentCID, size)
 	if err := writeMetafile(ctx, store, contentCID, meta); err != nil {
 		return nil, nil, err
 	}
-
 	return meta, dedupedInitCIDs(meta), nil
 }
 

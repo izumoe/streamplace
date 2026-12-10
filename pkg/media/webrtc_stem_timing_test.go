@@ -14,7 +14,7 @@ import (
 
 	"github.com/bluenviron/mediacommon/v2/pkg/formats/fmp4"
 	"github.com/bluenviron/mediacommon/v2/pkg/formats/fmp4/seekablebuffer"
-	"github.com/pion/webrtc/v4"
+	"github.com/pion/webrtc/v5"
 	dto "github.com/prometheus/client_model/go"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/goleak"
@@ -155,7 +155,7 @@ func stemPlaybackReceiver(t *testing.T, ctx context.Context, manager *MediaManag
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
-	answer, err := manager.WebRTCPlayback2(ctx, t.Name(), "audio", client.LocalDescription(), "")
+	answer, err := manager.WebRTCPlayback2(ctx, t.Name(), "audio", client.LocalDescription(), "", "")
 	require.NoError(t, err)
 	require.NoError(t, client.SetRemoteDescription(*answer))
 	return received

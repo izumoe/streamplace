@@ -10,11 +10,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bluesky-social/indigo/atproto/identity"
+	"github.com/bluesky-social/indigo/atproto/syntax"
 	"github.com/labstack/echo/v4"
 	"github.com/stretchr/testify/require"
 	"stream.place/streamplace/pkg/access"
 	"stream.place/streamplace/pkg/accessctl"
+	"stream.place/streamplace/pkg/atproto"
 	"stream.place/streamplace/pkg/config"
+	"stream.place/streamplace/pkg/model"
 	"stream.place/streamplace/pkg/statedb"
 )
 
@@ -213,4 +217,150 @@ func TestNodeAccessRPCManagesCarriageAndUploadApprovals(t *testing.T) {
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 		require.True(t, s.Access.Check(accessPublisher, capability).Allowed)
 	}
+}
+
+func broadcastRequest(t *testing.T, e *echo.Echo, did, method, path string, body any) *httptest.ResponseRecorder {
+	t.Helper()
+	var buf bytes.Buffer
+	if body != nil {
+		require.NoError(t, json.NewEncoder(&buf).Encode(body))
+	}
+	req := httptest.NewRequest(method, "/xrpc/place.stream.broadcast."+path, &buf)
+	req.Header.Set("Content-Type", "application/json")
+	if did != "" {
+		req = req.WithContext(context.WithValue(req.Context(), pdsAuthContextKey, did))
+	}
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestBroadcastSyndicationUsesAccessPolicyAndAdminAuth(t *testing.T) {
+	cli := &config.CLI{BroadcasterHost: "node.example", ServerHost: "node.example", DBURL: ":memory:", DataDir: t.TempDir(), IndexDepth: 1}
+	mod, err := model.MakeDB(":memory:")
+	require.NoError(t, err)
+	db, err := statedb.MakeDB(t.Context(), cli, nil, mod)
+	require.NoError(t, err)
+	sqlDB, err := db.DB.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, sqlDB.Close()) })
+
+	ctl, err := accessctl.New(t.Context(), access.Bootstrap{
+		Authority: cli.ServerDID(),
+		Modes:     map[access.Capability]access.Mode{access.Admin: access.Allowlist, access.Syndicate: access.Off},
+		Entries:   []access.Entry{{Subject: accessAdmin, Capability: access.Admin, Effect: access.Allow, Source: access.Configuration}},
+	}, db, nil)
+	require.NoError(t, err)
+
+	dir := identity.NewMockDirectory()
+	dir.Insert(identity.Identity{DID: syntax.DID(accessPublisher), Handle: syntax.Handle("publisher.test")})
+	otherDID := "did:plc:otherstreamer"
+	dir.Insert(identity.Identity{DID: syntax.DID(otherDID), Handle: syntax.Handle("other.test")})
+
+	atsync := &atproto.ATProtoSynchronizer{Access: ctl, CLI: cli, Model: mod, StatefulDB: db}
+	s := &Server{
+		cli:               cli,
+		model:             mod,
+		statefulDB:        db,
+		ATSync:            atsync,
+		identityDirectory: func() identity.Directory { return &dir },
+	}
+	s.SetAccessController(ctl)
+	e := echo.New()
+	require.NoError(t, s.RegisterHandlersPlacestream(e))
+
+	// Auth aligns with requireAccessAdministrator (401 unauthenticated, 403 non-admin).
+	for _, tc := range []struct {
+		did  string
+		want int
+	}{{"", http.StatusUnauthorized}, {accessPublisher, http.StatusForbidden}} {
+		require.Equal(t, tc.want, broadcastRequest(t, e, tc.did, http.MethodGet, "getSyndication?repo="+accessPublisher, nil).Code)
+		require.Equal(t, tc.want, broadcastRequest(t, e, tc.did, http.MethodPost, "syndicate", map[string]any{"repo": accessPublisher}).Code)
+	}
+
+	// Syndicating while mode is Off fails clearly without creating a grant.
+	rec := broadcastRequest(t, e, accessAdmin, http.MethodPost, "syndicate", map[string]any{"repo": accessPublisher})
+	require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+	require.False(t, s.Access.Check(accessPublisher, access.Syndicate).Allowed)
+
+	// Enable allowlist mode; a repo already synced via depth-0 can still be syndicated.
+	zero := 0
+	require.NoError(t, db.AddRepo(accessPublisher, &zero))
+	rec = accessRequest(t, e, accessAdmin, http.MethodPost, "setMode", map[string]any{
+		"capability": "syndicate", "mode": "allowlist", "expectedRevision": strconv.FormatUint(s.Access.Snapshot().Revision(), 10),
+	})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	rec = broadcastRequest(t, e, accessAdmin, http.MethodGet, "getSyndication?repo="+accessPublisher, nil)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var state struct {
+		DID        string `json:"did"`
+		Syncing    bool   `json:"syncing"`
+		Syndicated bool   `json:"syndicated"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &state))
+	require.True(t, state.Syncing)
+	require.False(t, state.Syndicated)
+
+	rec = broadcastRequest(t, e, accessAdmin, http.MethodPost, "syndicate", map[string]any{"repo": "publisher.test"})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &state))
+	require.True(t, state.Syncing)
+	require.True(t, state.Syndicated)
+	require.True(t, s.Access.Check(accessPublisher, access.Syndicate).Allowed)
+
+	// Grant appears in place.stream.access.listGrants.
+	grantsRec := accessRequest(t, e, accessAdmin, http.MethodGet, "listGrants", nil)
+	require.Equal(t, http.StatusOK, grantsRec.Code)
+	var grants struct {
+		Grants []struct {
+			ID, Subject, Capability, Effect string
+		}
+	}
+	require.NoError(t, json.Unmarshal(grantsRec.Body.Bytes(), &grants))
+	var allowID string
+	for _, g := range grants.Grants {
+		if g.Subject == accessPublisher && g.Capability == "syndicate" && g.Effect == "allow" {
+			allowID = g.ID
+		}
+	}
+	require.NotEmpty(t, allowID)
+
+	// Idempotent when an explicit grant with a custom reason already exists.
+	require.Equal(t, http.StatusOK, accessRequest(t, e, accessAdmin, http.MethodPost, "createGrant", map[string]any{
+		"subject": otherDID, "capability": "syndicate", "effect": "allow", "reason": "partner",
+	}).Code)
+	rec = broadcastRequest(t, e, accessAdmin, http.MethodPost, "syndicate", map[string]any{"repo": otherDID})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &state))
+	require.True(t, state.Syncing)
+	require.True(t, state.Syndicated)
+
+	// An explicit Deny blocks syndication and flips getSyndication back to syndicated=false.
+	denyRec := accessRequest(t, e, accessAdmin, http.MethodPost, "createGrant", map[string]any{
+		"subject": accessPublisher, "capability": "syndicate", "effect": "deny", "reason": "paused",
+	})
+	require.Equal(t, http.StatusOK, denyRec.Code)
+	var denyBody struct{ ID string }
+	require.NoError(t, json.Unmarshal(denyRec.Body.Bytes(), &denyBody))
+	rec = broadcastRequest(t, e, accessAdmin, http.MethodPost, "syndicate", map[string]any{"repo": accessPublisher})
+	require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+	rec = broadcastRequest(t, e, accessAdmin, http.MethodGet, "getSyndication?repo="+accessPublisher, nil)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &state))
+	require.False(t, state.Syndicated)
+
+	// Revoking both entries and switching to Open mode marks untracked accounts syndicated without syncing.
+	require.Equal(t, http.StatusOK, accessRequest(t, e, accessAdmin, http.MethodPost, "deleteGrant", map[string]any{"id": denyBody.ID}).Code)
+	require.Equal(t, http.StatusOK, accessRequest(t, e, accessAdmin, http.MethodPost, "deleteGrant", map[string]any{"id": allowID}).Code)
+	require.Equal(t, http.StatusOK, accessRequest(t, e, accessAdmin, http.MethodPost, "setMode", map[string]any{
+		"capability": "syndicate", "mode": "open", "expectedRevision": strconv.FormatUint(s.Access.Snapshot().Revision(), 10),
+	}).Code)
+	const openOther = "did:plc:openother"
+	dir.Insert(identity.Identity{DID: syntax.DID(openOther), Handle: syntax.Handle("open.test")})
+	rec = broadcastRequest(t, e, accessAdmin, http.MethodGet, "getSyndication?repo="+openOther, nil)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &state))
+	require.False(t, state.Syncing)
+	require.True(t, state.Syndicated)
 }

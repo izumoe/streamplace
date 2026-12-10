@@ -2,7 +2,14 @@ package constants
 
 import "fmt"
 
-const IndefiniteArchival = -1
+// Keep defaults in step with js/core/src/lib/metadata-defaults.ts. Absent
+// warnings, rights, and deletion deadline express no creator preference.
+const (
+	DefaultAllowEveryoneToDistribute = true
+	DefaultAllowGenAITraining        = false
+	AllBroadcasters                  = "*"
+	IndefiniteArchival               = -1
+)
 
 var PLACE_STREAM_KEY = "place.stream.key"                                     //nolint:all
 var PLACE_STREAM_LIVESTREAM = "place.stream.livestream"                       //nolint:all
@@ -113,3 +120,8 @@ const QueueMaxSizeTime = uint(0)
 const QueueMaxSizeBytes = uint(50000000)
 
 var Queue2Big = fmt.Sprintf("queue2 max-size-buffers=%d max-size-bytes=%d max-size-time=%d", QueueMaxSizeBuffers, QueueMaxSizeBytes, QueueMaxSizeTime)
+
+// BskyCDNURL builds a Bluesky CDN image URL for a given asset kind, account DID, and blob CID.
+func BskyCDNURL(kind, did, cid string) string {
+	return fmt.Sprintf("https://cdn.bsky.app/img/%s/plain/%s/%s@jpeg", kind, did, cid)
+}

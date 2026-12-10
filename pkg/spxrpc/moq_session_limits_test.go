@@ -11,6 +11,7 @@ import (
 	httpmetrics "github.com/slok/go-http-metrics/middleware"
 	"github.com/streamplace/oatproxy/pkg/oatproxy"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/time/rate"
 	"stream.place/streamplace/pkg/config"
 )
 
@@ -144,4 +145,53 @@ func TestMoqSessionLimitProxyTrust(t *testing.T) {
 			})
 		})
 	}
+
+	t.Run("behind https proxy trusts private peers for both limiter and IPExtractor", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			cli := &config.CLI{BehindHTTPSProxy: true, MoqSessionRateLimit: 1, MoqSessionRateBurst: 1}
+			extractor, err := trustedIPExtractor(cli)
+			require.NoError(t, err)
+			limit, err := moqSessionLimiter(cli)
+			require.NoError(t, err)
+
+			e := echo.New()
+			e.IPExtractor = extractor
+			var seen []string
+			e.POST("/session", func(c echo.Context) error {
+				seen = append(seen, sessionClient(c))
+				return c.NoContent(204)
+			}, limit)
+
+			do := func(remote, xff string) int {
+				req := httptest.NewRequest(http.MethodPost, "/session", nil)
+				req.RemoteAddr = remote
+				req.Header.Set("X-Forwarded-For", xff)
+				rec := httptest.NewRecorder()
+				e.ServeHTTP(rec, req)
+				return rec.Code
+			}
+			require.Equal(t, 204, do("127.0.0.1:443", "198.51.100.1"))
+			require.Equal(t, 204, do("10.0.0.5:443", "198.51.100.2"))
+			require.Equal(t, []string{"198.51.100.1", "198.51.100.2"}, seen)
+			// Public peers cannot spoof X-Forwarded-For even with BehindHTTPSProxy.
+			require.Equal(t, 204, do("203.0.113.9:1234", "198.51.100.3"))
+			require.Equal(t, 429, do("203.0.113.9:1234", "198.51.100.4"))
+		})
+	})
+
+	t.Run("bounded rate limiter store evicts oldest key at capacity", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			store := newBoundedRateLimiterStore(rate.Limit(1), 1, time.Hour, 2)
+			ok, err := store.Allow("a")
+			require.NoError(t, err)
+			require.True(t, ok)
+			ok, err = store.Allow("b")
+			require.NoError(t, err)
+			require.True(t, ok)
+			ok, err = store.Allow("c")
+			require.NoError(t, err)
+			require.True(t, ok)
+			require.Len(t, store.visitors, 2)
+		})
+	})
 }

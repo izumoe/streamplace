@@ -6,34 +6,52 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/pion/webrtc/v4"
-	"github.com/pion/webrtc/v4/pkg/media"
+	"github.com/pion/webrtc/v5"
+	"github.com/pion/webrtc/v5/pkg/media"
 	"stream.place/streamplace/pkg/bus"
 	"stream.place/streamplace/pkg/log"
 	"stream.place/streamplace/pkg/renditions"
 )
 
-// This function remains in scope for the duration of a single users' playback
-func (mm *MediaManager) WebRTCPlayback2(ctx context.Context, user string, rendition string, offer *webrtc.SessionDescription, viewer string) (*webrtc.SessionDescription, error) {
+// WebRTCPlayback2 plays user's stream to viewer for as long as the playback lasts. Unpublished
+// segments go only to the streamer's playback whose session prelive, and this connection,
+// hold the claim (see ClaimPrelivePlayback); a playback that loses the claim is closed.
+func (mm *MediaManager) WebRTCPlayback2(ctx context.Context, user string, rendition string, offer *webrtc.SessionDescription, viewer, prelive string) (*webrtc.SessionDescription, error) {
 	uu, err := uuid.NewV7()
 	if err != nil {
 		return nil, err
 	}
-	ctx = log.WithLogValues(ctx, "webrtcID", uu.String())
+	conn := uu.String()
+	owner := viewer == user && prelive != ""
+	if owner && !mm.cli.WideOpen && !mm.LiveWindowPublished(user) && !mm.ClaimPrelivePlayback(user, prelive, conn) {
+		return nil, ErrPlaybackStartedElsewhere
+	}
+	ctx = log.WithLogValues(ctx, "webrtcID", conn)
 	ctx = log.WithLogValues(ctx, "mediafunc", "WebRTCPlayback")
 
+	audioOnly := rendition == renditions.AudioRendition.Name
+	if !audioOnly {
+		offered := offeredVideoCodecs(offer)
+		if len(offered) > 0 && !offered[strings.ToLower(webrtc.MimeTypeH264)] {
+			return nil, fmt.Errorf("failed to create answer: %w", webrtc.ErrSenderWithNoCodecs)
+		}
+	}
+
+	cfg, err := NewWebRTCConfig(mm.webrtcConfig)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create WebRTC configuration: %w", err)
+	}
 	// Create a new RTCPeerConnection
-	peerConnection, err := mm.webrtcAPI.NewPeerConnection(mm.webrtcConfig)
+	peerConnection, err := mm.webrtcAPI.NewPeerConnection(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create WebRTC peer connection: %w", err)
 	}
-
-	audioOnly := rendition == renditions.AudioRendition.Name
 
 	var videoTrack *webrtc.TrackLocalStaticSample
 	var videoRTPSender *webrtc.RTPSender
@@ -185,9 +203,16 @@ func (mm *MediaManager) WebRTCPlayback2(ctx context.Context, user string, rendit
 					return
 				case file := <-segChan.C:
 					log.Debug(ctx, "got segment", "file", file.Filepath)
-					if !file.Published && viewer != user && !mm.cli.WideOpen {
-						log.Warn(ctx, "segment is not published and viewer is not the user", "viewer", viewer, "user", user)
-						continue
+					if !file.Published && !mm.cli.WideOpen {
+						if !owner {
+							log.Warn(ctx, "segment is not published and viewer is not the streamer's playback", "viewer", viewer, "user", user)
+							continue
+						}
+						if !mm.ClaimPrelivePlayback(user, prelive, conn) {
+							log.Log(ctx, "pre-live playback started elsewhere, closing", "user", user)
+							cancel()
+							return
+						}
 					}
 					backlog.Add(int64(file.PacketizedData.Duration))
 					select {
@@ -449,6 +474,31 @@ func offeredAudioTracks(offer *webrtc.SessionDescription) int {
 		}
 	}
 	return max(n, 1)
+}
+
+func offeredVideoCodecs(offer *webrtc.SessionDescription) map[string]bool {
+	parsed, err := offer.Unmarshal()
+	if err != nil {
+		return nil
+	}
+	out := map[string]bool{}
+	for _, md := range parsed.MediaDescriptions {
+		if md.MediaName.Media != "video" {
+			continue
+		}
+		for _, attr := range md.Attributes {
+			if attr.Key != "rtpmap" {
+				continue
+			}
+			if _, rest, ok := strings.Cut(attr.Value, " "); ok {
+				codec, _, _ := strings.Cut(rest, "/")
+				if codec != "" {
+					out["video/"+strings.ToLower(codec)] = true
+				}
+			}
+		}
+	}
+	return out
 }
 
 func stemGroupsFor(latest *bus.Seg, limit int) []uint32 {

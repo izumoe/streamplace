@@ -176,6 +176,9 @@ func (s *Server) HandlePlaceStreamBrandingGetBrandingDirect(ctx context.Context,
 }
 
 func (s *Server) isAdminDID(did string) bool {
+	if s.cli == nil {
+		return false
+	}
 	for _, adminDID := range s.cli.AdminDIDs {
 		if adminDID == did {
 			return true

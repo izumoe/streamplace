@@ -166,10 +166,25 @@ func newFragmentMetafileBuilder(ctx context.Context, store blob.Store) *metafile
 	return b
 }
 
+// The flat MP4 sample tables address signed chunks in numeric MP4 track ID order.
+func sortedTrackIDs(ev *muxl.MuxlEvent) []string {
+	ids := make([]string, 0, len(ev.Tracks))
+	for id := range ev.Tracks {
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(i, j int) bool {
+		if len(ids[i]) != len(ids[j]) {
+			return len(ids[i]) < len(ids[j])
+		}
+		return ids[i] < ids[j]
+	})
+	return ids
+}
+
 // Observe processes one MuxlEvent. Order matters — events must arrive
 // in the same order they're written to the output stream, since that's
 // how byte offsets get computed.
-func (b *metafileBuilder) Observe(ev *muxl.MuxlEvent) error {
+func (b *metafileBuilder) Observe(ev *muxl.MuxlEvent, ids []string) error {
 	switch ev.Type {
 	case "init":
 		if b.seenInit {
@@ -201,18 +216,7 @@ func (b *metafileBuilder) Observe(ev *muxl.MuxlEvent) error {
 			b.runningOffset = 0
 		}
 	case "segment", "signed-segment":
-		// Within a single segment event, per-track byte slices are
-		// concatenated in sorted key order (matching ParseMuxlEvents'
-		// byte-channel dispatch). Track that order here so offsets
-		// match the actual byte layout. For "signed-segment" events
-		// each chunk carries a leading c2pa-uuid box; the offset math
-		// is unchanged since it derives from the actual chunk length.
-		keys := make([]string, 0, len(ev.Tracks))
-		for k := range ev.Tracks {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		for _, tid := range keys {
+		for _, tid := range ids {
 			chunk := ev.Tracks[tid]
 			// Flag a discontinuity when this track's decode time jumps backward
 			// vs its previous segment — the signature of a concatenated
@@ -312,19 +316,9 @@ func writeMetafile(ctx context.Context, store blob.Store, cid string, m *Metafil
 		return fmt.Errorf("marshal metafile: %w", err)
 	}
 	key := BlobsPrefix + cid + ".json"
-	w, err := store.NewWriter(ctx, key, "application/json")
-	if err != nil {
-		span.RecordError(err)
-		return fmt.Errorf("open metafile writer: %w", err)
-	}
-	defer w.Close()
-	if _, err := w.Write(body); err != nil {
+	if err := putBlob(ctx, store, key, "application/json", body); err != nil {
 		span.RecordError(err)
 		return fmt.Errorf("write metafile: %w", err)
-	}
-	if err := w.Complete(); err != nil {
-		span.RecordError(err)
-		return fmt.Errorf("complete metafile: %w", err)
 	}
 	span.SetAttributes(attribute.Int("metafile_bytes", len(body)))
 	log.Log(ctx, "wrote VOD metafile",
@@ -361,19 +355,26 @@ func writeInitBlob(ctx context.Context, store blob.Store, initBytes []byte) (str
 	}
 	cid := hasher.CID()
 	key := BlobsPrefix + cid + ".mp4"
-	w, err := store.NewWriter(ctx, key, "video/mp4")
-	if err != nil {
-		return "", fmt.Errorf("open init writer: %w", err)
-	}
-	defer w.Close()
-	if _, err := w.Write(initBytes); err != nil {
-		return "", fmt.Errorf("write init bytes: %w", err)
-	}
-	if err := w.Complete(); err != nil {
-		return "", fmt.Errorf("complete init upload: %w", err)
+	if err := putBlob(ctx, store, key, "video/mp4", initBytes); err != nil {
+		return "", fmt.Errorf("write init blob: %w", err)
 	}
 	log.Debug(ctx, "wrote init blob", "cid", cid, "size", len(initBytes))
 	return cid, nil
+}
+
+func putBlob(ctx context.Context, store blob.Store, key, contentType string, data []byte) error {
+	w, err := store.NewWriter(ctx, key, contentType)
+	if err != nil {
+		return fmt.Errorf("open %s: %w", key, err)
+	}
+	defer w.Close()
+	if _, err := w.Write(data); err != nil {
+		return fmt.Errorf("write %s: %w", key, err)
+	}
+	if err := w.Complete(); err != nil {
+		return fmt.Errorf("complete %s: %w", key, err)
+	}
+	return nil
 }
 
 // metafileTrackIDs puts the primary video first: largest area, then width,

@@ -1,50 +1,58 @@
-import { useEffect } from "react";
-import { place } from "streamplace";
+import { usePlaybackSessionLifecycle } from "@streamplace/core";
+import { useEffect, useRef } from "react";
 import { useLivestreamStoreOptional } from "../../livestream-store/use-store";
-import { usePlayerStore } from "../../player-store";
+import {
+  PlayerProtocol,
+  PlayerStatus,
+  usePlayerStore,
+} from "../../player-store";
 import { useDID } from "../../streamplace-store";
 import { usePDSAgent } from "../../streamplace-store/xrpc";
+import { srcToUrl } from "./shared";
 
-// Pre-live over HLS: the streamer previewing their own stream needs their
+// Pre-live playback: the streamer previewing their own stream needs their
 // own playback session (an anonymous one opens published streams only).
-// It only opens the caller's own stream, so ask when this is that viewer,
-// and again before it expires. Fullscreen calls this next to the video so
-// every place that mounts a player (the live dashboard included) gets it,
-// and so the session lasts as long as the video whose URL carries it.
+// A playback error fetches the playlist once to learn why: 400/403 re-mints
+// (with cooldown), 409 (evicted) waits for "Play here".
 export function usePlaybackSession(src: string) {
   const myDid = useDID();
   const streamerDid = useLivestreamStoreOptional((x) => x.profile?.did);
   const agent = usePDSAgent();
   const setPlaybackSession = usePlayerStore((x) => x.setPlaybackSession);
+  const elsewhere = usePlayerStore((x) => x.playbackStartedElsewhere);
+  const setElsewhere = usePlayerStore((x) => x.setPlaybackStartedElsewhere);
+  const setActions = usePlayerStore((x) => x.setPlaybackSessionActions);
+  const failed = usePlayerStore(
+    (x) => !!x.playbackSession && x.status === PlayerStatus.ERROR,
+  );
+  const selectedRendition = usePlayerStore((x) => x.selectedRendition);
+  const { url } = srcToUrl({ src, selectedRendition }, PlayerProtocol.HLS);
+  const urlRef = useRef(url);
+  urlRef.current = url;
   const isMine =
     !!myDid && (src === myDid || (!!streamerDid && streamerDid === myDid));
+
+  const { remint } = usePlaybackSessionLifecycle({
+    enabled: isMine,
+    pdsAgent: agent,
+    elsewhere,
+    onSidChange: setPlaybackSession,
+    onElsewhereChange: setElsewhere,
+    onActionsChange: setActions,
+  });
+  const remintRef = useRef(remint);
+  remintRef.current = remint;
+
   useEffect(() => {
-    if (!isMine || !agent) {
-      setPlaybackSession(undefined);
-      return;
-    }
-    let cancelled = false;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const fetchToken = async () => {
-      try {
-        const res = await agent.client.call(
-          place.stream.playback.getPlaybackSession,
-        );
-        if (cancelled) return;
-        setPlaybackSession(res.sid);
-        const msLeft = new Date(res.expiresAt).getTime() - Date.now();
-        timer = setTimeout(fetchToken, Math.max(60_000, msLeft - 5 * 60_000));
-      } catch (e) {
-        if (cancelled) return;
-        console.warn("could not fetch a playback session", e);
-        timer = setTimeout(fetchToken, 60_000);
-      }
-    };
-    void fetchToken();
-    return () => {
-      cancelled = true;
-      if (timer) clearTimeout(timer);
-      setPlaybackSession(undefined);
-    };
-  }, [isMine, agent, setPlaybackSession]);
+    if (!failed) return;
+    const probed = urlRef.current;
+    fetch(probed).then(
+      (res) => {
+        if (urlRef.current !== probed) return;
+        if (res.status === 409) setElsewhere(true);
+        else if (res.status === 400 || res.status === 403) remintRef.current();
+      },
+      () => {},
+    );
+  }, [failed, setElsewhere]);
 }

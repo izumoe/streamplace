@@ -40,6 +40,7 @@ import {
 import { Textarea } from "../ui/textarea";
 import { StreamReportMenu } from "./report-dialog";
 import { StreamAvatar } from "./stream-avatar";
+import { SyndicateButton } from "./syndicate-button";
 
 const ACTIVITY_I18N_KEYS: Record<string, string> = {
   events: "activity-events",
@@ -72,6 +73,7 @@ export function activityLabel(
 export function StreamInfo({
   store,
   user,
+  did,
   liveness,
   chatOpen,
   onToggleChat,
@@ -79,6 +81,7 @@ export function StreamInfo({
 }: {
   store: LivestreamStore;
   user: string;
+  did?: string;
   liveness: Liveness;
   chatOpen: boolean;
   onToggleChat: () => void;
@@ -90,6 +93,7 @@ export function StreamInfo({
     useShallow((s) => ({
       livestream: s.livestream,
       viewers: s.viewers,
+      profile: s.profile,
     })),
   );
 
@@ -100,10 +104,14 @@ export function StreamInfo({
   const author = state.livestream?.author;
   const authorLabel =
     author?.displayName || (author ? formatHandle(author) : user);
+  // The node sends the streamer's indexed profile with the stream; the
+  // livestream view's author doesn't carry pronouns.
+  const pronouns = state.profile?.pronouns?.trim();
   const title = record?.title || user;
   const activity = activityLabel(record?.activity, t);
   const tags = record?.tags;
   const isLive = liveness === "live";
+  const targetDid = state.livestream?.author.did ?? state.profile?.did ?? did;
   const moderation = useCanModerate(store);
   const [showEditTitle, setShowEditTitle] = useState(false);
 
@@ -136,6 +144,14 @@ export function StreamInfo({
             {author && author.displayName && (
               <span className="truncate text-sm text-(--color-fg-muted)">
                 {formatHandleWithAt(author)}
+              </span>
+            )}
+            {pronouns && (
+              <span
+                data-testid="stream-pronouns"
+                className="truncate text-sm text-(--color-fg-muted)"
+              >
+                {pronouns}
               </span>
             )}
             {isLive && state.viewers != null && (
@@ -181,6 +197,9 @@ export function StreamInfo({
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
+          {(liveness === "live" || liveness === "stale") && targetDid && (
+            <SyndicateButton did={targetDid} />
+          )}
           {sessionState.status === "authenticated" &&
             author?.did &&
             sessionState.session.did !== author.did && (

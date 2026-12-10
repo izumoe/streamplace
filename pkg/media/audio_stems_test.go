@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"github.com/pion/webrtc/v4"
+	"github.com/pion/webrtc/v5"
 	"github.com/stretchr/testify/require"
 	"os"
 	"stream.place/streamplace/pkg/bus"
@@ -225,7 +225,7 @@ func TestWebRTCPlaybackDeliversMainAndStemTrackIDs(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("ICE gather timed out")
 	}
-	answer, err := mm.WebRTCPlayback2(ctx, t.Name(), "audio", client.LocalDescription(), "")
+	answer, err := mm.WebRTCPlayback2(ctx, t.Name(), "audio", client.LocalDescription(), "", "")
 	require.NoError(t, err)
 	require.NoError(t, client.SetRemoteDescription(*answer))
 	var ids []string

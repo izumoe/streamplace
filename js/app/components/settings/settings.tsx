@@ -5,8 +5,7 @@ import {
   MenuSeparator,
   Text,
   useDanmuUnlocked,
-  useDID,
-  useStreamplaceStore,
+  useIsAdmin,
   useTranslation,
   View,
   zero,
@@ -44,11 +43,7 @@ export function Settings() {
   const danmuUnlocked = useDanmuUnlocked();
   const openLoginModal = useStore((state) => state.openLoginModal);
 
-  const adminDids = useStreamplaceStore((state) => state.adminDIDs);
-  const did = useDID();
-
-  // Determine if the user is an admin
-  const isAdmin = did && adminDids && adminDids.includes(did) ? true : false;
+  const isAdmin = useIsAdmin();
 
   const { t } = useTranslation("settings");
 

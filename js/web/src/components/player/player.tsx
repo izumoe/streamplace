@@ -12,6 +12,7 @@ import {
   type RefObject,
 } from "react";
 import { useTranslation } from "react-i18next";
+import type { StreamplaceAgent } from "streamplace";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { Loader } from "../ui/loader";
@@ -20,6 +21,7 @@ import { ContentWarningOverlay } from "./content-warning-overlay";
 import { HLSPlayer } from "./hls-player";
 import { MoQPlayer } from "./moq-player";
 import { supportsMoqPlayback } from "./moq-source";
+import { usePlaybackSession, withPlaybackSession } from "./playback-session";
 import {
   getBufferingOverlayPresentation,
   getBufferingState,
@@ -72,6 +74,8 @@ export type PlayerProps = {
   contentWarnings?: string[];
   /** Whether the current user is the stream owner. */
   isStreamer?: boolean;
+  /** Authenticated PDS agent for pre-live owner playback sessions. */
+  pdsAgent?: StreamplaceAgent | null;
   audioStems?: AudioStem[];
 };
 
@@ -81,6 +85,8 @@ export type QualityOption = {
   index: number;
   /** Human-readable label, e.g. "Auto", "1080p", "720p". */
   label: string;
+  /** Frames per second advertised by the HLS rendition. */
+  frameRate?: number;
 };
 
 /**
@@ -201,6 +207,7 @@ export function Player({
   overlay,
   contentWarnings = [],
   isStreamer,
+  pdsAgent,
   audioStems,
 }: PlayerProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -210,6 +217,16 @@ export function Player({
   const backendRef = useRef<PlayerBackendHandle | null>(null);
   const idleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const { t } = useTranslation();
+
+  const {
+    sid,
+    sessionLoading,
+    playbackStartedElsewhere,
+    onPlaybackElsewhere,
+    onInvalidSession,
+    playHere,
+  } = usePlaybackSession(!!isStreamer && mode === "live" && active, pdsAgent);
+  const backendActive = active && !playbackStartedElsewhere && !sessionLoading;
 
   const [playing, setPlaying] = useState(false);
   const [buffering, setBuffering] = useState(active);
@@ -233,7 +250,7 @@ export function Player({
         ? "webrtc"
         : !useWebRTC
           ? "hls"
-          : supportsMoqPlayback() && moqUnavailableFor !== src
+          : supportsMoqPlayback() && moqUnavailableFor !== src && !isStreamer
             ? "moq"
             : "webrtc";
   const audioScope = `${src}:${transport}`;
@@ -446,9 +463,10 @@ export function Player({
 
   // Big play button shows whenever playback is gated (paused, or
   // manifest not yet ready and the user hasn't successfully played).
-  const showBigPlay = active && (!playing || (!hasPlayed && manifestReady));
+  const showBigPlay =
+    backendActive && (!playing || (!hasPlayed && manifestReady));
   const showBuffering = shouldShowBufferingIndicator({
-    active,
+    active: backendActive,
     buffering,
     bigPlay: showBigPlay,
     hasError: !!error,
@@ -485,6 +503,7 @@ export function Player({
   return (
     <div
       ref={containerRef}
+      data-player-shortcuts=""
       data-playback-transport={active ? transport : undefined}
       className="group relative h-full w-full bg-black"
       onMouseMove={bumpControls}
@@ -528,7 +547,7 @@ export function Player({
         />
       )}
 
-      {active && transport === "moq" && (
+      {backendActive && transport === "moq" && (
         <canvas
           ref={canvasRef}
           aria-hidden="true"
@@ -539,7 +558,7 @@ export function Player({
         />
       )}
 
-      {active && transport === "moq" ? (
+      {backendActive && transport === "moq" ? (
         <MoQPlayer
           ref={backendRef}
           canvasRef={canvasRef}
@@ -564,9 +583,9 @@ export function Player({
           onStatsChange={setStats}
         />
       ) : (
-        active && (
+        backendActive && (
           <PlayerBackend
-            src={src}
+            src={withPlaybackSession(src, sid)}
             audioStems={audioStems}
             audioMix={audioMix}
             onAudioStemsChange={handleAudioStems}
@@ -575,7 +594,11 @@ export function Player({
             startTime={startTime}
             lowLatency={lowLatency}
             videoRef={videoRef}
-            active={active}
+            active={backendActive}
+            sid={sid}
+            pdsAgent={pdsAgent}
+            onPlaybackElsewhere={onPlaybackElsewhere}
+            onInvalidSession={isStreamer ? onInvalidSession : undefined}
             onError={surfaceError}
             onQualitiesChange={setQualities}
             onCurrentQualityChange={setCurrentQuality}
@@ -585,7 +608,7 @@ export function Player({
         )
       )}
 
-      {active && (
+      {backendActive && (
         <div
           aria-hidden={bufferingOverlay.ariaHidden}
           className={cn(
@@ -594,6 +617,27 @@ export function Player({
           )}
         >
           <Loader label={t("player-buffering")} className="text-white" />
+        </div>
+      )}
+
+      {playbackStartedElsewhere && (
+        <div
+          data-testid="playback-elsewhere"
+          onClick={(e) => e.stopPropagation()}
+          className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-black/80 px-6 text-center text-white"
+        >
+          <p className="text-sm font-medium">
+            {t("playback-started-elsewhere", {
+              defaultValue: "Playback started elsewhere.",
+            })}
+          </p>
+          <Button
+            type="button"
+            data-testid="playback-elsewhere-play-here"
+            onClick={playHere}
+          >
+            {t("play-here", { defaultValue: "Play here" })}
+          </Button>
         </div>
       )}
 
@@ -641,6 +685,7 @@ export function Player({
           videoRef={videoRef}
           containerRef={containerRef}
           isLive={mode === "live"}
+          src={src}
           showControls={showControls}
           bigPlay={showBigPlay}
           forceVisible={!!error}
@@ -713,6 +758,10 @@ function PlayerBackend({
   lowLatency,
   videoRef,
   active,
+  sid,
+  pdsAgent,
+  onPlaybackElsewhere,
+  onInvalidSession,
   onError,
   onQualitiesChange,
   onCurrentQualityChange,
@@ -729,6 +778,10 @@ function PlayerBackend({
   lowLatency: boolean;
   videoRef: RefObject<HTMLVideoElement | null>;
   active: boolean;
+  sid?: string;
+  pdsAgent?: StreamplaceAgent | null;
+  onPlaybackElsewhere?: () => void;
+  onInvalidSession?: () => void;
   onError: (msg: string) => void;
   onQualitiesChange: (qualities: QualityOption[]) => void;
   onCurrentQualityChange: (index: number) => void;
@@ -745,6 +798,10 @@ function PlayerBackend({
         videoRef={videoRef}
         src={src}
         active={active}
+        sid={sid}
+        pdsAgent={pdsAgent}
+        onPlaybackElsewhere={onPlaybackElsewhere}
+        onInvalidSession={onInvalidSession}
         onError={onError}
         onStatsChange={onStatsChange}
       />
@@ -759,6 +816,8 @@ function PlayerBackend({
       mode={mode}
       startTime={startTime}
       lowLatency={lowLatency}
+      onPlaybackElsewhere={onPlaybackElsewhere}
+      onInvalidSession={onInvalidSession}
       onError={onError}
       onQualitiesChange={onQualitiesChange}
       onCurrentQualityChange={onCurrentQualityChange}

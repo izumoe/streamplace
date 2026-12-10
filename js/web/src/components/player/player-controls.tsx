@@ -3,17 +3,38 @@
 // Hides when the video is playing and the user is idle; stays visible
 // when the video is paused or has errored.
 import {
+  clampPlaybackRate,
+  clampSeekTime,
+  formatTime,
+  type VodStoryboard,
+} from "@streamplace/core";
+import {
+  FastForward,
+  type LucideIcon,
   Maximize,
   Minimize,
+  Panda,
   Pause,
   PictureInPicture,
   Play,
+  Rabbit,
   RectangleHorizontal,
+  Rewind,
   Settings,
+  Snail,
+  StepBack,
+  StepForward,
   Volume2,
   VolumeX,
 } from "lucide-react";
-import { type RefObject, useCallback, useEffect, useState } from "react";
+import {
+  type RefObject,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { useFullscreen } from "../../contexts/fullscreen-context";
 import { cn } from "../../lib/utils";
@@ -27,12 +48,20 @@ import {
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "../ui/dropdown-menu";
 import { Slider } from "../ui/slider";
 import { AudioMixControls } from "./audio-mix-controls";
 import type { AudioMix, AudioStem } from "./audio-stems";
 import type { QualityOption } from "./player";
+import { usePlayerKeyboardShortcuts } from "./player-keyboard-shortcuts";
+import { PlayerSeekBar } from "./player-seek-bar";
+
+const PLAYBACK_RATES = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
+const FEEDBACK_DURATION_MS = 1500;
 
 export type PlayerControlsProps = {
   audioStems?: AudioStem[];
@@ -53,6 +82,10 @@ export type PlayerControlsProps = {
   containerRef: RefObject<HTMLElement | null>;
   /** Live streams hide the scrubber and show a "LIVE" badge in its place. */
   isLive: boolean;
+  /** Media source URL, used to resolve VOD storyboard metadata. */
+  src?: string;
+  /** Optional preloaded storyboard override (primarily for tests/stories). */
+  storyboard?: VodStoryboard | null;
   /** Parent controls visibility and auto-hide behavior. */
   showControls: boolean;
   /** When true, show a centered play button (no control bar). */
@@ -92,6 +125,8 @@ export function PlayerControls({
   playback,
   containerRef,
   isLive,
+  src,
+  storyboard: storyboardProp,
   showControls,
   bigPlay,
   forceVisible,
@@ -114,13 +149,36 @@ export function PlayerControls({
   const canvasPlayback = !!playback;
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
+  const [playbackRate, setPlaybackRate] = useState(1);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isPiP, setIsPiP] = useState(false);
+  const [feedback, setFeedback] = useState<{
+    message: string;
+    icon: LucideIcon;
+  } | null>(null);
+  const feedbackTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   const { theatre, setTheatre } = useFullscreen();
   const { t } = useTranslation();
+
+  const showFeedback = useCallback((message: string, icon: LucideIcon) => {
+    if (feedbackTimeout.current !== null) clearTimeout(feedbackTimeout.current);
+    setFeedback({ message, icon });
+    feedbackTimeout.current = setTimeout(() => {
+      setFeedback(null);
+      feedbackTimeout.current = null;
+    }, FEEDBACK_DURATION_MS);
+  }, []);
+
+  useEffect(
+    () => () => {
+      if (feedbackTimeout.current !== null)
+        clearTimeout(feedbackTimeout.current);
+    },
+    [],
+  );
 
   // Mirror video element state into React.
   useEffect(() => {
@@ -140,17 +198,23 @@ export function PlayerControls({
     const onLoadedMetadata = () => {
       if (!isLive) setDuration(video.duration);
     };
+    const onRateChange = () => setPlaybackRate(video.playbackRate);
 
     // Sync initial state — the video may already be playing when we attach.
     setMuted(video.muted);
     setVolume(video.volume);
     if (!video.paused) setPlaying(true);
+    onLoadedMetadata();
+    onTimeUpdate();
+    onRateChange();
 
     video.addEventListener("play", onPlay);
     video.addEventListener("pause", onPause);
     video.addEventListener("volumechange", onVolumeChange);
     video.addEventListener("timeupdate", onTimeUpdate);
     video.addEventListener("loadedmetadata", onLoadedMetadata);
+    video.addEventListener("durationchange", onLoadedMetadata);
+    video.addEventListener("ratechange", onRateChange);
 
     return () => {
       video.removeEventListener("play", onPlay);
@@ -158,6 +222,8 @@ export function PlayerControls({
       video.removeEventListener("volumechange", onVolumeChange);
       video.removeEventListener("timeupdate", onTimeUpdate);
       video.removeEventListener("loadedmetadata", onLoadedMetadata);
+      video.removeEventListener("durationchange", onLoadedMetadata);
+      video.removeEventListener("ratechange", onRateChange);
     };
   }, [videoRef, isLive, canvasPlayback]);
 
@@ -194,6 +260,10 @@ export function PlayerControls({
     const video = videoRef.current;
     if (!video) return;
     try {
+      showFeedback(
+        t(document.pictureInPictureElement ? "player-exit-pip" : "player-pip"),
+        PictureInPicture,
+      );
       if (document.pictureInPictureElement) {
         await document.exitPictureInPicture();
       } else {
@@ -202,51 +272,150 @@ export function PlayerControls({
     } catch {
       // PiP can be denied by the browser or user settings.
     }
-  }, [videoRef]);
+  }, [videoRef, showFeedback, t]);
 
   const togglePlay = useCallback(() => {
-    if (playback) return playback.togglePlay();
+    if (playback) {
+      showFeedback(
+        t(playback.playing ? "player-pause" : "player-play"),
+        playback.playing ? Pause : Play,
+      );
+      return playback.togglePlay();
+    }
     const video = videoRef.current;
     if (!video) return;
+    showFeedback(
+      t(video.paused ? "player-play" : "player-pause"),
+      video.paused ? Play : Pause,
+    );
     if (video.paused) {
       video.play().catch(() => {});
     } else {
       video.pause();
     }
-  }, [videoRef, playback]);
+  }, [videoRef, playback, showFeedback, t]);
 
   const toggleMute = useCallback(() => {
-    if (playback) return playback.toggleMute();
+    if (playback) {
+      const nextMuted = !playback.muted;
+      showFeedback(
+        t(nextMuted ? "player-feedback-muted" : "player-feedback-unmuted"),
+        nextMuted ? VolumeX : Volume2,
+      );
+      return playback.toggleMute();
+    }
     const video = videoRef.current;
     if (!video) return;
     video.muted = !video.muted;
-  }, [videoRef, playback]);
+    showFeedback(
+      t(video.muted ? "player-feedback-muted" : "player-feedback-unmuted"),
+      video.muted ? VolumeX : Volume2,
+    );
+  }, [videoRef, playback, showFeedback, t]);
 
   const onVolumeInput = useCallback(
     (v: number) => {
-      if (playback) return playback.setVolume(v);
+      if (playback) {
+        playback.setVolume(v);
+        showFeedback(
+          t("player-feedback-volume", { volume: Math.round(v * 100) }),
+          v > 0 ? Volume2 : VolumeX,
+        );
+        return;
+      }
       const video = videoRef.current;
       if (!video) return;
       video.volume = v;
       // Unmuting requires volume > 0 on some browsers.
       if (v > 0) video.muted = false;
+      showFeedback(
+        t("player-feedback-volume", { volume: Math.round(video.volume * 100) }),
+        video.volume > 0 ? Volume2 : VolumeX,
+      );
     },
-    [videoRef, playback],
+    [videoRef, playback, showFeedback, t],
   );
 
   const onSeekInput = useCallback(
     (currentTime: number) => {
       const video = videoRef.current;
       if (!video) return;
+      const icon = currentTime < video.currentTime ? Rewind : FastForward;
       video.currentTime = currentTime;
+      setCurrentTime(video.currentTime);
+      showFeedback(
+        t("player-feedback-seek", { time: formatTime(video.currentTime) }),
+        icon,
+      );
     },
-    [videoRef],
+    [videoRef, showFeedback, t],
+  );
+
+  const onPlaybackRateChange = useCallback(
+    (rate: number) => {
+      const video = videoRef.current;
+      if (!video || isLive) return;
+      video.playbackRate = clampPlaybackRate(rate);
+      const speed = video.playbackRate;
+      setPlaybackRate(speed);
+      showFeedback(
+        t("player-feedback-speed", { speed }),
+        speed > 1 ? Rabbit : speed < 1 ? Snail : Panda,
+      );
+    },
+    [videoRef, isLive, showFeedback, t],
+  );
+
+  const frameRate = qualities.find(
+    (q) => q.index === currentQuality,
+  )?.frameRate;
+  const stepFrame = useCallback(
+    (direction: number) => {
+      const video = videoRef.current;
+      if (
+        !video ||
+        isLive ||
+        !video.paused ||
+        !Number.isFinite(video.duration) ||
+        video.duration <= 0
+      )
+        return;
+      // Native HLS and manifests without FRAME-RATE use a 30 fps estimate.
+      const fps =
+        frameRate && Number.isFinite(frameRate) && frameRate > 0
+          ? frameRate
+          : 30;
+      video.currentTime = clampSeekTime(
+        video.currentTime + direction / fps,
+        video.duration,
+      );
+      setCurrentTime(video.currentTime);
+      const milliseconds = Math.round(video.currentTime * 1000);
+      showFeedback(
+        t("player-feedback-frame", {
+          frame: t(
+            direction > 0 ? "player-frame-next" : "player-frame-previous",
+          ),
+          time: `${formatTime(milliseconds / 1000)}.${String(milliseconds % 1000).padStart(3, "0")}`,
+        }),
+        direction > 0 ? StepForward : StepBack,
+      );
+    },
+    [videoRef, isLive, frameRate, showFeedback, t],
   );
 
   const toggleFullscreen = useCallback(async () => {
     const el = containerRef.current;
     if (!el) return;
     try {
+      showFeedback(
+        t(
+          document.fullscreenElement
+            ? "player-exit-fullscreen"
+            : "player-fullscreen",
+        ),
+        document.fullscreenElement ? Minimize : Maximize,
+      );
       if (document.fullscreenElement) {
         await document.exitFullscreen();
       } else {
@@ -255,39 +424,39 @@ export function PlayerControls({
     } catch {
       // Fullscreen can be denied (e.g. not user-initiated in some browsers).
     }
-  }, [containerRef]);
+  }, [containerRef, showFeedback, t]);
 
-  // Keyboard shortcuts: space=play/pause, m=mute, f=fullscreen.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      // Don't hijack typing in inputs or anywhere a user is composing text
-      // (contenteditable covers rich editors like the Tiptap chat input).
-      const target = e.target as HTMLElement | null;
-      const tag = target?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA") return;
-      if (target?.isContentEditable) return;
-      if (target instanceof Element && target.closest('[role="dialog"]'))
-        return;
-      if (e.key === " ") {
-        e.preventDefault();
-        togglePlay();
-      } else if (e.key === "m" || e.key === "M") {
-        e.preventDefault();
-        toggleMute();
-      } else if (e.key === "f" || e.key === "F") {
-        e.preventDefault();
-        toggleFullscreen();
-      } else if (e.key === "t" || e.key === "T") {
-        e.preventDefault();
-        setTheatre(!theatre);
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [togglePlay, toggleMute, toggleFullscreen, theatre, setTheatre]);
+  const onTheatreChange = useCallback(
+    (value: boolean) => {
+      setTheatre(value);
+      showFeedback(
+        t(value ? "player-theatre" : "player-exit-theatre"),
+        RectangleHorizontal,
+      );
+    },
+    [setTheatre, showFeedback, t],
+  );
+
+  usePlayerKeyboardShortcuts({
+    videoRef,
+    playback,
+    containerRef,
+    togglePlay,
+    toggleMute,
+    toggleFullscreen,
+    theatre,
+    onTheatreChange,
+    isLive,
+    settingsOpen,
+    onVolumeInput,
+    onSeekInput,
+    onPlaybackRateChange,
+    stepFrame,
+  });
 
   const showUnmutePrompt = shouldShowUnmutePrompt(playing, muted);
-  const visible = forceVisible || showControls || bigPlay || showUnmutePrompt;
+  const visible =
+    forceVisible || showControls || bigPlay || showUnmutePrompt || settingsOpen;
 
   return (
     <div
@@ -296,6 +465,27 @@ export function PlayerControls({
         visible ? "opacity-100" : "pointer-events-none opacity-0",
       )}
     >
+      {feedback &&
+        containerRef.current &&
+        createPortal(
+          <div
+            role="status"
+            aria-live="polite"
+            aria-atomic="true"
+            className="pointer-events-none absolute top-1/2 left-1/2 z-20 flex w-full -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-2 px-4 text-center text-sm font-medium tabular-nums"
+          >
+            <div className="rounded-full bg-black/50 p-4">
+              <feedback.icon
+                className="size-12 fill-white text-white opacity-80"
+                aria-hidden="true"
+              />
+            </div>
+            <span className="max-w-full rounded-md bg-black/50 px-3 py-1 text-white/80">
+              {feedback.message}
+            </span>
+          </div>,
+          containerRef.current,
+        )}
       {/* Top gradient; subtle hint that there's a controls bar.
           Not strictly needed since the bar has its own background, but
           gives the play button overlay a darker canvas. */}
@@ -303,7 +493,10 @@ export function PlayerControls({
 
       <button
         type="button"
-        onClick={togglePlay}
+        onClick={(event) => {
+          event.stopPropagation();
+          togglePlay();
+        }}
         className={cn(
           "absolute inset-0 flex items-center justify-center transition-opacity duration-200 ease-out",
           bigPlay
@@ -314,10 +507,12 @@ export function PlayerControls({
         aria-hidden={!bigPlay}
         tabIndex={bigPlay ? 0 : -1}
       >
-        <div className="flex items-center gap-3 rounded-full border border-white/20 bg-white/10 px-5 py-3 backdrop-blur transition-colors hover:bg-white/20">
-          <Play className="h-6 w-6 fill-white text-white" />
-          <span className="font-medium text-white">{t("player-play")}</span>
-        </div>
+        {!feedback && (
+          <div className="flex items-center gap-3 rounded-full border border-white/20 bg-white/10 px-5 py-3 backdrop-blur transition-colors hover:bg-white/20">
+            <Play className="h-6 w-6 fill-white text-white" />
+            <span className="font-medium text-white">{t("player-play")}</span>
+          </div>
+        )}
       </button>
 
       <button
@@ -350,15 +545,13 @@ export function PlayerControls({
         // gradient below the buttons don't bubble to the play handler.
         onClick={(e) => e.stopPropagation()}
       >
-        {!isLive && duration > 0 && (
-          <Slider
-            min={0}
-            max={duration}
-            step={0.1}
-            value={currentTime}
-            onValueChange={onSeekInput}
-            className="h-1 w-full min-w-full cursor-pointer sm:w-48"
-            aria-label={t("player-seek")}
+        {!isLive && (
+          <PlayerSeekBar
+            src={src}
+            duration={duration}
+            currentTime={currentTime}
+            storyboard={storyboardProp}
+            onSeekInput={onSeekInput}
           />
         )}
         <div className="flex flex-wrap items-center gap-0.5 @sm:gap-2">
@@ -432,7 +625,7 @@ export function PlayerControls({
 
           <button
             type="button"
-            onClick={() => setTheatre(!theatre)}
+            onClick={() => onTheatreChange(!theatre)}
             className={cn(
               "hidden size-11 items-center justify-center transition-colors @sm:flex @sm:pointer-fine:size-auto @sm:pointer-fine:p-1",
               theatre ? "text-white" : "text-white/40 hover:text-white/80",
@@ -476,11 +669,40 @@ export function PlayerControls({
               />
             </DropdownMenuTrigger>
             <DropdownMenuContent
-              portalContainer={isFullscreen ? containerRef : undefined}
+              portalContainer={containerRef}
               side="top"
               align="end"
-              className="border-white/10 bg-black/85 backdrop-blur"
+              className="border-border bg-popover/95 min-w-48 backdrop-blur"
             >
+              {!isLive && (
+                <>
+                  <DropdownMenuSub>
+                    <DropdownMenuSubTrigger>
+                      {t("player-speed")}
+                    </DropdownMenuSubTrigger>
+                    <DropdownMenuSubContent portalContainer={containerRef}>
+                      <DropdownMenuGroup>
+                        <DropdownMenuRadioGroup
+                          value={String(playbackRate)}
+                          onValueChange={(v) => onPlaybackRateChange(Number(v))}
+                        >
+                          {PLAYBACK_RATES.map((rate) => (
+                            <DropdownMenuRadioItem
+                              key={rate}
+                              value={String(rate)}
+                            >
+                              {rate === 1
+                                ? t("player-speed-normal")
+                                : `${rate}×`}
+                            </DropdownMenuRadioItem>
+                          ))}
+                        </DropdownMenuRadioGroup>
+                      </DropdownMenuGroup>
+                    </DropdownMenuSubContent>
+                  </DropdownMenuSub>
+                  <DropdownMenuSeparator />
+                </>
+              )}
               <DropdownMenuGroup>
                 <DropdownMenuLabel>{t("player-latency")}</DropdownMenuLabel>
                 <DropdownMenuRadioGroup
@@ -533,7 +755,7 @@ export function PlayerControls({
               <DropdownMenuSeparator />
               <DropdownMenuCheckboxItem
                 checked={theatre}
-                onCheckedChange={(checked) => setTheatre(checked)}
+                onCheckedChange={onTheatreChange}
               >
                 {t("player-theatre")}
               </DropdownMenuCheckboxItem>
@@ -577,13 +799,4 @@ export function PlayerControls({
       </div>
     </div>
   );
-}
-
-function formatTime(s: number): string {
-  if (!isFinite(s) || s < 0) return "0:00";
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  const sec = Math.floor(s % 60);
-  if (h === 0) return `${m}:${sec.toString().padStart(2, "0")}`;
-  return `${h}:${m.toString().padStart(2, "0")}:${sec.toString().padStart(2, "0")}`;
 }

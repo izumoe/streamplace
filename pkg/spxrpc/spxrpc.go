@@ -76,6 +76,11 @@ func (s *Server) vodCDN() vodCDN { return s.cdn }
 
 func NewServer(ctx context.Context, cli *config.CLI, model model.Model, statefulDB *statedb.StatefulDB, op *oatproxy.OATProxy, mdlw middleware.Middleware, atsync *atproto.ATProtoSynchronizer, bus *bus.Bus, ldb localdb.LocalDB, mm *media.MediaManager, um *upload.Manager, playbackStore blob.Store, viewLog *viewlog.Writer, aliases map[string]string) (*Server, error) {
 	e := echo.New()
+	ipExtractor, err := trustedIPExtractor(cli)
+	if err != nil {
+		return nil, err
+	}
+	e.IPExtractor = ipExtractor
 	moqLimiter, err := moqSessionLimiter(cli)
 	if err != nil {
 		return nil, err
@@ -156,6 +161,8 @@ func NewServer(ctx context.Context, cli *config.CLI, model model.Model, stateful
 	// echo's last-write-wins for exact-match routes.
 	e.GET("/xrpc/place.stream.playback.getVideoBlob", s.HandleGetVideoBlob)
 	e.GET("/xrpc/place.stream.playback.getVideoPlaylist", s.HandleGetVideoPlaylist)
+	e.GET("/xrpc/place.stream.playback.getVideoStoryboard", s.HandleGetVideoStoryboard)
+	e.GET("/xrpc/place.stream.playback.getVideoStoryboardSheet", s.HandleGetVideoStoryboardSheet)
 	// Live HLS, same override rationale (Range + mpegurl), served from the
 	// in-memory live window instead of a stored metafile.
 	e.GET("/xrpc/place.stream.playback.getLivePlaylist", s.HandleGetLivePlaylist)

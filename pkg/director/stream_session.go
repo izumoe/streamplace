@@ -164,7 +164,7 @@ func (ss *StreamSession) Start(ctx context.Context, notif *media.NewSegmentNotif
 			timer.Reset(ss.cli.StreamSessionTimeout)
 		case <-ctx.Done():
 			// Drain all in-flight session goroutines (including the per-segment
-			// AddSegment senders) BEFORE closing the uploader, so no segment
+			// TryAddSegment senders) BEFORE closing the uploader, so no segment
 			// send can race the uploader's channel close. s3Close then flushes
 			// the final object on the uploader's own (still-live) context.
 			err := ss.g.Wait()
@@ -518,12 +518,13 @@ func (ss *StreamSession) Thumbnail(ctx context.Context, repoDID string, not *med
 	}
 	defer lock.Unlock()
 
-	if mt, ok := ss.cli.ThumbnailModTime(repoDID); ok && time.Since(mt) < thumbnailInterval {
+	published := not.Metadata.Published
+	if mt, ok := ss.cli.ThumbnailModTime(repoDID, published); ok && time.Since(mt) < thumbnailInterval {
 		// current thumbnail is still fresh, keep it
 		return nil
 	}
 
-	return ss.cli.ThumbnailWrite(repoDID, func(w io.Writer) error {
+	return ss.cli.ThumbnailWrite(repoDID, published, func(w io.Writer) error {
 		return media.Thumbnail(ctx, bytes.NewReader(not.Data), w, "jpeg")
 	})
 }

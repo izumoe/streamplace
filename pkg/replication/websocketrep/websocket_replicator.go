@@ -224,6 +224,14 @@ func (r *WebsocketReplicator) startBusSubscribe(ctx context.Context) error {
 	}
 }
 
+// shouldSyndicate covers --syndicate and access.Syndicate grants.
+func (r *WebsocketReplicator) shouldSyndicate(streamer string) bool {
+	if r.mm != nil {
+		return r.mm.ShouldSyndicate(streamer)
+	}
+	return r.cli != nil && r.cli.ShouldSyndicate(streamer)
+}
+
 func (r *WebsocketReplicator) handleOriginMessage(ctx context.Context, view *placestream.BroadcastDefs_BroadcastOriginView) error {
 	origin, ok := view.Record.Val.(*placestream.BroadcastOrigin)
 	if !ok {
@@ -234,12 +242,7 @@ func (r *WebsocketReplicator) handleOriginMessage(ctx context.Context, view *pla
 		spmetrics.BroadcastOriginsTotal.WithLabelValues("no_url").Inc()
 		return fmt.Errorf("origin has no websocket URL author=%s", view.Author.Did)
 	}
-	var syndicate bool
-	if r.mm != nil {
-		syndicate = r.mm.ShouldSyndicate(origin.Streamer)
-	} else {
-		syndicate = r.cli.ShouldSyndicate(origin.Streamer)
-	}
+	syndicate := r.shouldSyndicate(origin.Streamer)
 	if !syndicate {
 		spmetrics.BroadcastOriginsTotal.WithLabelValues("not_syndicated").Inc()
 		log.Debug(ctx, "not replicating streamer", "streamer", origin.Streamer)
@@ -432,7 +435,11 @@ func (r *WebsocketReplicator) openWebsocket(ctx context.Context, origin *placest
 		if addendum, ok := media.UnframeRenditions(msg); ok {
 			if err := r.feedRenditions(ctx, origin.Streamer, addendum); err != nil {
 				if errors.Is(err, media.ErrAudioSourceMissing) {
-					if len(pending) >= sourceAddendaLimit || pendingBytes+len(addendum) > moqMaxGroupBytes {
+					maxBytes := 0
+					if r.cli != nil {
+						maxBytes = r.cli.MoqMaxGroupMB << 20
+					}
+					if len(pending) >= sourceAddendaLimit || (maxBytes > 0 && pendingBytes+len(addendum) > maxBytes) {
 						return fmt.Errorf("too many audio addenda ahead of their source")
 					}
 					pending = append(pending, addendum)

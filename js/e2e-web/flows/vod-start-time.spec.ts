@@ -1,5 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
-import { loginThroughPds } from "./login";
+import { expect, test } from "@playwright/test";
+import { uploadFixture } from "./upload-fixture";
 
 // VOD links carry a playback start position as `?t=` (YouTube-style: plain
 // seconds, or an `1h2m3s` duration). Point it at a video with real media and
@@ -12,77 +12,9 @@ import { loginThroughPds } from "./login";
 // the other OAuth flows.
 const HTTPS_URL = process.env.SERVER_HTTPS_URL;
 const ACCOUNT_DID = process.env.ACCOUNT_DID;
-const FIXTURE = process.env.E2E_FIXTURE_MP4;
 const START_SECONDS = 151;
 
 test.skip(!HTTPS_URL, "harness started without its HTTPS hostnames");
-test.skip(!FIXTURE, "harness did not export E2E_FIXTURE_MP4");
-
-// Upload and publish through the real dashboard, then open the resulting VOD.
-async function uploadFixture(page: Page): Promise<string> {
-  await loginThroughPds(page);
-  await page.goto(`${HTTPS_URL}/dashboard/upload`);
-  await page
-    .getByPlaceholder("Give your video a title")
-    .fill(`t-param test video ${Date.now()}`);
-  await page.setInputFiles(
-    'input[type="file"][accept="video/*"]',
-    FIXTURE as string,
-  );
-
-  const uploaded = page.waitForResponse(
-    (response) =>
-      response.request().method() === "PATCH" &&
-      new URL(response.url()).pathname.startsWith("/api/upload/"),
-    { timeout: 2 * 60_000 },
-  );
-  await page.getByRole("button", { name: "Upload", exact: true }).click();
-  expect((await uploaded).ok()).toBe(true);
-
-  // The dashboard polls the node's processing state and enables publication.
-  const publish = page.getByRole("button", { name: "Publish", exact: true });
-  await expect(publish).toBeEnabled({ timeout: 8 * 60_000 });
-
-  const published = page.waitForResponse(
-    (response) =>
-      response.request().method() === "POST" &&
-      new URL(response.url()).pathname ===
-        "/xrpc/place.stream.media.publishVideo",
-  );
-  await publish.click();
-  const response = await published;
-  expect(response.ok()).toBe(true);
-  const { uri } = (await response.json()) as {
-    uri: string;
-  };
-
-  const match = uri.match(/^at:\/\/([^/]+)\/place\.stream\.video\/([^/]+)$/);
-  if (!match) {
-    throw new Error(`publishVideo returned an unexpected uri: ${uri}`);
-  }
-  const indexedVideo = new URL(
-    "/xrpc/place.stream.media.getVideo",
-    process.env.SERVER_URL,
-  );
-  indexedVideo.searchParams.set("uri", uri);
-  // Publication fills the source with canonical track records, even though
-  // the processing status returned no published references yet.
-  await expect(async () => {
-    const response = await page.request.get(indexedVideo.href);
-    expect(response.ok()).toBe(true);
-    const { record } = await response.json();
-    expect(record.source.$type).toBe("place.stream.media.defs#sourceTracks");
-    expect(record.source.tracks.length).toBeGreaterThan(0);
-    for (const track of record.source.tracks) {
-      expect(
-        track.uri.startsWith(`at://${ACCOUNT_DID}/place.stream.media.track/`),
-      ).toBe(true);
-      expect(track.cid).toEqual(expect.any(String));
-      expect(track.cid.length).toBeGreaterThan(0);
-    }
-  }).toPass({ timeout: 30_000 });
-  return `/${match[1]}/video/${match[2]}`;
-}
 
 test("vod-start-time: ?t= starts playback partway into a VOD", async ({
   page,
@@ -166,4 +98,53 @@ test("vod-start-time: playback recovers after a media request fails", async ({
       { timeout: 60_000 },
     )
     .toEqual({ paused: false, progressed: true });
+});
+
+test("vod-start-time: hovering the seek bar previews the storyboard frame", async ({
+  page,
+}) => {
+  test.setTimeout(10 * 60_000);
+  const watchPath = await uploadFixture(page);
+
+  const storyboard = page.waitForResponse(
+    (res) =>
+      res.url().includes("/xrpc/place.stream.playback.getVideoStoryboard?") &&
+      res.status() === 200,
+    { timeout: 120_000 },
+  );
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`${HTTPS_URL}${watchPath}`);
+  await storyboard;
+
+  const video = page.locator("video").first();
+  await expect(video).toBeVisible({ timeout: 30_000 });
+  await expect
+    .poll(() =>
+      video.evaluate(
+        (element: HTMLVideoElement) =>
+          Number.isFinite(element.duration) && element.duration > 0,
+      ),
+    )
+    .toBe(true);
+
+  await video.locator("..").hover();
+  const slider = page.locator('[data-slot="slider"]').first();
+  await expect(slider).toBeVisible();
+  const box = await slider.boundingBox();
+  if (!box) throw new Error("seek bar has no bounds");
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+
+  const thumb = page.getByTestId("seek-bar-preview-thumb");
+  await expect(thumb).toBeVisible();
+  await expect
+    .poll(() =>
+      thumb
+        .locator("img")
+        .evaluate((img: HTMLImageElement) =>
+          img.complete && img.src.includes("getVideoStoryboardSheet")
+            ? img.naturalWidth
+            : 0,
+        ),
+    )
+    .toBeGreaterThan(0);
 });

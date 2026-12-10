@@ -1,11 +1,12 @@
 import { useTranslation } from "react-i18next";
+import { SyndicateButton } from "./syndicate-button";
 
 // Inline "stream offline" overlay rendered on top of the video element
 // when the streamer is not currently live. Distinct from the
 // page-level offline state in routes/$user.tsx (which replaces the
 // whole player); this is for the in-page "stream is offline, the
 // page is still here" case.
-export function UserOffline({ user }: { user: string }) {
+export function UserOffline({ user, did }: { user: string; did?: string }) {
   const { t } = useTranslation("common");
   return (
     <div className="absolute inset-0 flex items-center justify-center bg-black/55 px-4">
@@ -20,6 +21,11 @@ export function UserOffline({ user }: { user: string }) {
         <div className="mt-1 text-sm text-white/65">
           {t("user-not-streaming", { user })}
         </div>
+        {did && (
+          <div className="mt-3">
+            <SyndicateButton did={did} />
+          </div>
+        )}
       </div>
     </div>
   );

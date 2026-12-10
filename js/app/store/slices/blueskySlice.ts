@@ -10,7 +10,11 @@ import {
 import { bytesToMultibase, Secp256k1Keypair } from "@atproto/crypto";
 import { OAuthSession } from "@atproto/oauth-client";
 import { storage } from "@streamplace/components";
-import { formatHandle, formatHandleWithAt } from "@streamplace/core";
+import {
+  formatHandle,
+  formatHandleWithAt,
+  withoutBlueskyScopes,
+} from "@streamplace/core";
 import { Platform } from "react-native";
 import { AppStore } from "store";
 import { place, StreamplaceAgent } from "streamplace";
@@ -18,7 +22,6 @@ import clearQueryParams from "utils/clear-query-params";
 import { StateCreator } from "zustand";
 import createOAuthClient from "../../features/bluesky/oauthClient";
 import { OAuthClient } from "../../features/bluesky/oauthClientImport";
-import { withoutBlueskyScopes } from "../../features/bluesky/scopes";
 import { DID_KEY, STORED_KEY_KEY, StreamKey } from "./baseSlice";
 
 type NewLivestream = {

@@ -2,15 +2,15 @@ package spxrpc
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 
 	"github.com/labstack/echo/v4"
 	appbskytypes "stream.place/streamplace/pkg/appbsky"
+	"stream.place/streamplace/pkg/constants"
 )
 
 func bskyCDNURL(kind, did, cid string) *string {
-	ret := fmt.Sprintf("https://cdn.bsky.app/img/%s/plain/%s/%s@jpeg", kind, did, cid)
+	ret := constants.BskyCDNURL(kind, did, cid)
 	return &ret
 }
 
@@ -47,6 +47,7 @@ func (s *Server) handleAppBskyActorGetProfile(ctx context.Context, actor string)
 		Handle:      repo.Handle,
 		DisplayName: profile.DisplayName,
 		Description: profile.Description,
+		Pronouns:    profile.Pronouns,
 	}
 
 	if profile.Banner != nil {

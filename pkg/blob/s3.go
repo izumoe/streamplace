@@ -71,6 +71,16 @@ func (s *S3Store) Open(ctx context.Context, key string) (Reader, error) {
 	return cached, nil
 }
 
+// ReadAtRange reads a bounded byte range directly via a single ranged GetObject
+// so sparse readers avoid fetching full 16 MB cache blocks per read.
+func (s *S3Store) ReadAtRange(ctx context.Context, key string, p []byte, off int64) (int, error) {
+	n, err := s3pkg.ReadRange(ctx, s.client, s.bucket, key, off, p)
+	if err != nil && isS3NotFound(err) {
+		return n, fmt.Errorf("%w: s3://%s/%s", ErrNotFound, s.bucket, key)
+	}
+	return n, err
+}
+
 func (s *S3Store) NewWriter(ctx context.Context, key, contentType string) (Writer, error) {
 	id, err := uuid.NewV7()
 	if err != nil {
