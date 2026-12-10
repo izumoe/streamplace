@@ -190,3 +190,12 @@ Timing regressions cover positive and negative signed offsets across consecutive
 batches, missing stems, audio-only tails, source idle, queued backlog and queue
 cancellation. MoQ tests cover child and inactive-main clock isolation, both PCM
 buffer transports, future heads and active-main/content resets.
+
+### Test hygiene on upstream merges
+
+When merging or porting from upstream, do not carry over Playwright (`js/e2e-web`,
+`js/web/e2e`) or Maestro (`.maestro`) specs for behavior that belongs in Vitest
+or Go `httptest`/package integration tests. Keep browser/mobile E2E suites scoped
+to real media/WebTransport/WebRTC/HLS playback, OAuth/DPoP, COOP/COEP isolation,
+multi-node replication, and native mobile gestures/deep links. Drop static copy/CSS
+lints, route-smoke tautologies, and zero-assertion or always-skipped test harnesses.

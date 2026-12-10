@@ -716,7 +716,7 @@ func TestRTMPAV1SegmentsDecodeIndependently(t *testing.T) {
 			var presentation, image bytes.Buffer
 			require.NoError(t, muxl.RunMuxlWrap(ctx, bytes.NewReader(segment), "flat", &presentation))
 			require.NoError(t, Thumbnail(ctx, bytes.NewReader(presentation.Bytes()), &image, "jpeg"), "each AV1 GoP must initialize a fresh decoder")
-			checkThumbnailImage(t, image.Bytes(), "jpeg", 160, 120, false)
+			checkThumbnailImage(t, image.Bytes(), "jpeg", 160, 120)
 		})
 	}
 }

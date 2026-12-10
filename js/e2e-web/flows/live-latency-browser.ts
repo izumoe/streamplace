@@ -1,4 +1,4 @@
-import type { makeLatencyMarker } from "./live-latency-marker";
+import type { makeLatencyMarker } from "../../core/src/lib/live-latency-marker";
 
 // Injected into one page so publisher, iframe observations and WHEP callbacks
 // share the publisher's monotonic clock. No application code is replaced.

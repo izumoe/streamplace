@@ -104,3 +104,48 @@ it("keeps privacy controls behind login", async () => {
   expect(container.textContent).toContain("log-in-to-manage-privacy");
   expect(container.querySelectorAll('[role="switch"]')).toHaveLength(0);
 });
+
+it("disables all privacy toggles while a save is in flight and re-enables them after", async () => {
+  let resolveSave!: () => void;
+  const saveRecord = vi.fn(
+    () =>
+      new Promise<void>((resolve) => {
+        resolveSave = resolve;
+      }),
+  );
+  useStore.setState({ createServerSettingsRecord: saveRecord });
+  await render();
+
+  const switches = () =>
+    Array.from(
+      container.querySelectorAll<HTMLButtonElement>('[role="switch"]'),
+    );
+  expect(switches()).toHaveLength(3);
+
+  await act(async () => {
+    switches()[1].click();
+  });
+
+  expect(saveRecord).toHaveBeenCalledTimes(1);
+  expect(saveRecord).toHaveBeenCalledWith({ livestreamRecording: false });
+  for (const control of switches()) {
+    expect(
+      control.disabled || control.getAttribute("aria-disabled") === "true",
+    ).toBe(true);
+  }
+
+  // Clicking another switch while the first save is still pending is ignored.
+  await act(async () => {
+    switches()[2].click();
+  });
+  expect(saveRecord).toHaveBeenCalledTimes(1);
+
+  await act(async () => {
+    resolveSave();
+  });
+
+  for (const control of switches()) {
+    expect(control.disabled).toBe(false);
+    expect(control.getAttribute("aria-disabled")).not.toBe("true");
+  }
+});

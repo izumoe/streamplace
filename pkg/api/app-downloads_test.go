@@ -32,7 +32,6 @@ func TestRegexStreamplace(t *testing.T) {
 		{"streamplace-desktop-v3.2.1-nohash-xyz.json", false, nil},
 		{"streamplace-desktop-v10.2.10-abc123-linux-amd64.json", false, nil},
 		{"streamplace-desktop-v10.2.10-darwin-arm64.json", false, nil},
-		{"streamplace-desktop-v10.2.10-darwin-arm64.json", false, nil},
 		{"streamplace-desktop-v0.1.3-5742a5a4-windows-amd64.1cbc2208decb3e55c7aea7320258aa36e3297f18.nupkg", false, nil},
 
 		// Test cases where the regex should not match

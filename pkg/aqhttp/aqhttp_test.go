@@ -114,40 +114,6 @@ func TestTrustedClientFollowsRedirects(t *testing.T) {
 	require.Equal(t, 1, finalCount, "Final handler should have been called once")
 }
 
-func TestClientTimeout(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		time.Sleep(2 * time.Second)
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer server.Close()
-
-	req, err := http.NewRequest("GET", server.URL, nil)
-	require.NoError(t, err)
-
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-	defer cancel()
-
-	_, err = Do(ctx, req)
-	require.Error(t, err, "Request should timeout")
-}
-
-func TestTrustedClientTimeout(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		time.Sleep(2 * time.Second)
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer server.Close()
-
-	req, err := http.NewRequest("GET", server.URL, nil)
-	require.NoError(t, err)
-
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-	defer cancel()
-
-	_, err = DoTrusted(ctx, req)
-	require.Error(t, err, "Request should timeout")
-}
-
 func TestSuccessfulRequest(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)

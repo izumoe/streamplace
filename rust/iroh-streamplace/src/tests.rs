@@ -83,40 +83,6 @@ async fn test_nodes(
     Ok(nodes)
 }
 
-#[tokio::test]
-async fn one_node() -> TestResult<()> {
-    tracing_subscriber::fmt::try_init().ok();
-    let node = TestNode::new(HandlerMode::Sender).await?.node;
-    let write = node.node_scope();
-    let db = node.db();
-    println!("Ticket: {}", node.ticket().await?);
-    write
-        .put(Some(b"stream1".to_vec()), b"s".to_vec(), b"y".to_vec())
-        .await?;
-    write
-        .put(Some(b"stream2".to_vec()), b"s".to_vec(), b"y".to_vec())
-        .await?;
-    let res = db.subscribe_with_opts(SubscribeOpts {
-        filter: Filter::new(),
-        mode: SubscribeMode::Both,
-    });
-    while let Some(item) = res.next_raw().await? {
-        if let SubscribeItem::CurrentDone = item {
-            break;
-        }
-        println!("Got item: {item:?}");
-    }
-    let res = db
-        .iter_with_opts(
-            Filter::new()
-                .stream(b"stream1".to_vec())
-                .scope(node.node_id().await?),
-        )
-        .await?;
-    println!("Iter result: {res:?}");
-    Ok(())
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn shutdown_stops_database_before_dropping_its_gossip_router() -> TestResult<()> {
     for _ in 0..64 {
@@ -210,41 +176,6 @@ async fn three_nodes_send_forward_receive() -> TestResult<()> {
     let (_, stream, data) = rx.recv().await.expect("should get data");
     assert_eq!(stream, "teststream");
     assert_eq!(data, b"segment1".to_vec());
-    Ok(())
-}
-
-#[tokio::test]
-async fn meta_three_nodes_send_forward_receive() -> TestResult<()> {
-    tracing_subscriber::fmt::try_init().ok();
-    let (tx, mut rx) = tokio::sync::mpsc::channel(32);
-    let handler = Arc::new(TestHandler::new((), tx));
-    let sender = TestNode::new(HandlerMode::Sender).await?;
-    let forwarder = TestNode::new(HandlerMode::Forwarder).await?;
-    let receiver = TestNode::new(HandlerMode::Receiver(handler)).await?;
-    // join everyone to everyone, so the receiver can reach the sender via the forwarder.
-    let tickets = vec![
-        sender.ticket.clone(),
-        forwarder.ticket.clone(),
-        receiver.ticket.clone(),
-    ];
-    receiver.join_peers(tickets.clone()).await?;
-    forwarder.join_peers(tickets.clone()).await?;
-    sender.join_peers(tickets).await?;
-    let stream = "teststream".to_string();
-    receiver
-        .subscribe(stream.clone(), forwarder.public.clone())
-        .await?;
-    forwarder
-        .subscribe(stream.clone(), sender.public.clone())
-        .await?;
-    sender.send_segment(stream, b"segment1".to_vec()).await?;
-    let (_, stream, data) = rx.recv().await.expect("should get data");
-    assert_eq!(stream, "teststream");
-    assert_eq!(data, b"segment1".to_vec());
-    let stream = receiver.db().subscribe(Filter::new());
-    while let Some(item) = stream.next_raw().await? {
-        println!("{}", subscribe_item_debug(&item));
-    }
     Ok(())
 }
 

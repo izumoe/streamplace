@@ -10,8 +10,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bluesky-social/indigo/atproto/syntax"
 	"github.com/gorilla/websocket"
+	"github.com/ipfs/go-cid"
 	"github.com/julienschmidt/httprouter"
+	glex "github.com/streamplace/glex/runtime"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -20,6 +23,7 @@ import (
 	"stream.place/streamplace/pkg/atproto"
 	"stream.place/streamplace/pkg/bus"
 	"stream.place/streamplace/pkg/config"
+	"stream.place/streamplace/pkg/constants"
 	"stream.place/streamplace/pkg/localdb"
 	"stream.place/streamplace/pkg/media"
 	"stream.place/streamplace/pkg/model"
@@ -199,4 +203,190 @@ func TestWebsocketChatSnapshotPrecedesConcurrentEvents(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestWebsocketAuthorsCarryIndexedProfile(t *testing.T) {
+	ctx := t.Context()
+	const streamer = "did:key:zWsAuthors"
+	const handle = "authors.test"
+	displayName := "Socket Author"
+	pronouns := "they/them"
+	avatarCID := cid.MustParse("bafkreib2rxk3rybk3aobmv5cjuql3bm2twh4jo5uxyjfxzvjcamdmc76jm")
+	wantAvatar := constants.BskyCDNURL("avatar", streamer, avatarCID.String())
+
+	mod, err := model.MakeDB(":memory:")
+	require.NoError(t, err)
+	sqlDB, err := mod.(*model.DBModel).DB.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, sqlDB.Close()) })
+
+	require.NoError(t, mod.UpdateRepo(&model.Repo{DID: streamer, Handle: handle}))
+	var profileCBOR bytes.Buffer
+	require.NoError(t, (&appbsky.ActorProfile{
+		DisplayName: &displayName,
+		Pronouns:    &pronouns,
+		Avatar:      &glex.Blob{Ref: glex.Link(avatarCID), MimeType: "image/png", Size: 68},
+	}).MarshalCBOR(&profileCBOR))
+	require.NoError(t, mod.UpsertBskyProfile(ctx, syntax.ATURI("at://"+streamer+"/app.bsky.actor.profile/self"), profileCBOR.Bytes(), false))
+
+	now := time.Now().UTC()
+	var liveRecord bytes.Buffer
+	require.NoError(t, (&placestream.Livestream{CreatedAt: now.Format(time.RFC3339Nano)}).MarshalCBOR(&liveRecord))
+	liveBytes := liveRecord.Bytes()
+	require.NoError(t, mod.CreateLivestream(ctx, &model.Livestream{
+		URI: "at://" + streamer + "/place.stream.livestream/live", CID: "live-cid",
+		RepoDID: streamer, CreatedAt: now, Livestream: &liveBytes,
+	}))
+
+	addMsg := func(rkey, text string, replyToCID *string) *placestream.ChatDefs_MessageView {
+		t.Helper()
+		var encoded bytes.Buffer
+		require.NoError(t, (&placestream.ChatMessage{
+			Text: text, Streamer: streamer, CreatedAt: now.Format(time.RFC3339Nano),
+		}).MarshalCBOR(&encoded))
+		raw := encoded.Bytes()
+		uri := "at://" + streamer + "/place.stream.chat.message/" + rkey
+		require.NoError(t, mod.CreateChatMessage(ctx, &model.ChatMessage{
+			URI: uri, CID: "cid-" + rkey, RepoDID: streamer, StreamerRepoDID: streamer,
+			CreatedAt: now, IndexedAt: &now, ChatMessage: &raw, ReplyToCID: replyToCID,
+		}))
+		stored, err := mod.GetChatMessage(ctx, uri)
+		require.NoError(t, err)
+		view, err := stored.ToStreamplaceMessageView()
+		require.NoError(t, err)
+		return view
+	}
+
+	root := addMsg("root", "root message", nil)
+	reply := addMsg("reply", "reply message", &root.Cid)
+	require.NoError(t, mod.CreatePinnedRecord(ctx, &model.PinnedRecord{
+		Uri: "at://" + streamer + "/place.stream.chat.pinnedRecord/pin1", CID: "cid-pin1",
+		RepoDID: streamer, PinnedMessage: reply.Uri, PinnedBy: streamer, CreatedAt: now, IndexedAt: &now,
+	}))
+
+	local, err := localdb.MakeDB(":memory:")
+	require.NoError(t, err)
+	localSQL, err := local.(*localdb.LocalDatabase).DB.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, localSQL.Close()) })
+	require.NoError(t, local.CreateSegment(&localdb.Segment{
+		ID: "segment", RepoDID: streamer, StartTime: now, Published: true,
+		MediaData: &localdb.SegmentMediaData{
+			Video: []*localdb.SegmentMediadataVideo{{Codec: "h264", Width: 1280, Height: 720, FPSNum: 30, FPSDen: 1}},
+			Audio: []*localdb.SegmentMediadataAudio{{Codec: "opus", Rate: 48000, Channels: 2}},
+		},
+	}))
+
+	b := bus.NewBus()
+	atsync := &atproto.ATProtoSynchronizer{Model: mod}
+	api := &StreamplaceAPI{
+		CLI:          &config.CLI{BroadcasterHost: "node.test"},
+		Model:        mod,
+		LocalDB:      local,
+		Bus:          b,
+		MediaManager: &media.MediaManager{},
+		ATSync:       atsync,
+	}
+	router := httprouter.New()
+	router.GET("/websocket/:repoDID", api.HandleWebsocket(ctx))
+	server := httptest.NewServer(router)
+	t.Cleanup(server.Close)
+
+	checkAuthor := func(t *testing.T, author map[string]any) {
+		t.Helper()
+		require.Equal(t, streamer, author["did"])
+		require.Equal(t, handle, author["handle"])
+		require.Equal(t, displayName, author["displayName"])
+		require.Equal(t, pronouns, author["pronouns"])
+		require.Equal(t, wantAvatar, author["avatar"])
+	}
+
+	openWS := func(t *testing.T) (*websocket.Conn, <-chan map[string]any) {
+		t.Helper()
+		conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http")+"/websocket/"+streamer, nil)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = conn.Close() })
+		frames := make(chan map[string]any, 64)
+		go func() {
+			for {
+				var frame map[string]any
+				if err := conn.ReadJSON(&frame); err != nil {
+					return
+				}
+				frames <- frame
+			}
+		}()
+		return conn, frames
+	}
+
+	waitFor := func(t *testing.T, frames <-chan map[string]any, match func(map[string]any) bool) map[string]any {
+		t.Helper()
+		deadline := time.After(3 * time.Second)
+		for {
+			select {
+			case f := <-frames:
+				if match(f) {
+					return f
+				}
+			case <-deadline:
+				t.Fatal("timed out waiting for expected websocket frame")
+			}
+		}
+	}
+
+	checkSnapshot := func(t *testing.T, frames <-chan map[string]any, wantTexts ...string) {
+		t.Helper()
+		seen := map[string]bool{}
+		wantTotal := 3 + len(wantTexts) // profile + livestream + pin + messages
+		deadline := time.After(3 * time.Second)
+		for len(seen) < wantTotal {
+			select {
+			case f := <-frames:
+				switch f["$type"] {
+				case "app.bsky.actor.defs#profileViewBasic":
+					checkAuthor(t, f)
+					seen["profile"] = true
+				case "place.stream.livestream#livestreamView":
+					checkAuthor(t, f["author"].(map[string]any))
+					seen["livestream"] = true
+				case "place.stream.chat.defs#messageView":
+					text := f["record"].(map[string]any)["text"].(string)
+					checkAuthor(t, f["author"].(map[string]any))
+					if replyTo, ok := f["replyTo"].(map[string]any); ok {
+						checkAuthor(t, replyTo["author"].(map[string]any))
+					}
+					seen["msg:"+text] = true
+				case "place.stream.chat.defs#pinnedRecordView":
+					msg := f["message"].(map[string]any)
+					checkAuthor(t, msg["author"].(map[string]any))
+					checkAuthor(t, msg["replyTo"].(map[string]any)["author"].(map[string]any))
+					seen["pin"] = true
+				}
+			case <-deadline:
+				t.Fatalf("timed out waiting for snapshot frames; seen=%v", seen)
+			}
+		}
+	}
+
+	// First connection: verify initial snapshot, then live published frame.
+	conn1, frames1 := openWS(t)
+	checkSnapshot(t, frames1, "root message", "reply message")
+
+	liveMsg := addMsg("live", "live message", &root.Cid)
+	atsync.DecorateChatProfiles(ctx, liveMsg)
+	b.Publish(streamer, liveMsg)
+	gotLive := waitFor(t, frames1, func(f map[string]any) bool {
+		if f["$type"] != "place.stream.chat.defs#messageView" {
+			return false
+		}
+		rec, _ := f["record"].(map[string]any)
+		return rec["text"] == "live message"
+	})
+	checkAuthor(t, gotLive["author"].(map[string]any))
+	checkAuthor(t, gotLive["replyTo"].(map[string]any)["author"].(map[string]any))
+	require.NoError(t, conn1.Close())
+
+	// Reconnect: fresh socket receives the same decorated authors from storage.
+	_, frames2 := openWS(t)
+	checkSnapshot(t, frames2, "root message", "reply message", "live message")
 }

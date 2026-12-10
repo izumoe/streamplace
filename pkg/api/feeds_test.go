@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -41,6 +42,17 @@ func TestHandleAtprotoDID(t *testing.T) {
 					a.HandleAtprotoDID(t.Context())(rec, req, nil)
 					require.Equal(t, http.StatusOK, rec.Code)
 					require.Equal(t, want, rec.Body.String())
+
+					// AtprotoDID override must not replace the node's did:web document identity.
+					docReq := httptest.NewRequest(http.MethodGet, "https://"+tt.requestHost+"/.well-known/did.json", nil)
+					docRec := httptest.NewRecorder()
+					a.HandleDidJSON(t.Context())(docRec, docReq, nil)
+					require.Equal(t, http.StatusOK, docRec.Code)
+					var doc struct {
+						ID string `json:"id"`
+					}
+					require.NoError(t, json.Unmarshal(docRec.Body.Bytes(), &doc))
+					require.Equal(t, tt.defaultDID, doc.ID)
 				})
 			}
 		})

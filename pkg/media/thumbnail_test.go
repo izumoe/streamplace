@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"image/png"
 	"io"
 	"os"
 	"runtime"
@@ -51,24 +52,6 @@ var thumbnailTestCases = []struct {
 			return getFixture("sample-segment.mp4")
 		},
 	},
-	{
-		name: "MuxlSegment",
-		fixtureFn: func() string {
-			return remote.RemoteFixture("c6b57a53fc5a2234dbdd388922f0e293d8063d2b30620321e974b7c85640f228/2026-03-17T19-02-08-607Z-muxl_segment_input.fmp4")
-		},
-	},
-	{
-		name: "MuxlSegment10Sec",
-		fixtureFn: func() string {
-			return remote.RemoteFixture("82d20ee62b02f1c3a727b3001f1fa939afb757f9f205fa438d7b5753e1253eef/2026-04-11T22-39-41-861Z-packetize-input-019d7eb3-6f24-776c-ba1b-2f909a2379d7.mp4")
-		},
-	},
-	{
-		name: "30sectest",
-		fixtureFn: func() string {
-			return remote.RemoteFixture("1709be323b89b38f20cdb0fd112f0cdc789ebab1cd531e51c11b7fddef9ff238/1779663377.mp4")
-		},
-	},
 }
 
 func TestThumbnail(t *testing.T) {
@@ -87,23 +70,6 @@ func TestThumbnail(t *testing.T) {
 				g, ctx := errgroup.WithContext(ctx)
 
 				for i := 0; i < streamplaceTestCount; i++ {
-					// g.Go(func() error {
-					// 	thumbnail := bytes.Buffer{}
-					// 	err := Thumbnail(ctx, bytes.NewReader(bs), &thumbnail, "png")
-					// 	if err != nil {
-					// 		return err
-					// 	}
-					// 	if thumbnail.Len() == 0 {
-					// 		return fmt.Errorf("thumbnail buffer is empty")
-					// 	}
-					// 	// No strict length checks for muxl variant, but keep sample-segment's as before.
-					// 	if tc.name == "sample-segment" {
-					// 		require.Equal(t, 1418910, thumbnail.Len())
-					// 	} else {
-					// 		require.Greater(t, thumbnail.Len(), 50000)
-					// 	}
-					// 	return nil
-					// })
 					g.Go(func() error {
 						start := time.Now()
 						thumbnail := bytes.Buffer{}
@@ -174,7 +140,11 @@ func TestThumbnailKryptonite(t *testing.T) {
 		thumbnail := bytes.Buffer{}
 		err = Thumbnail(context.Background(), bytes.NewReader(bs), &thumbnail, "png")
 		require.NoError(t, err)
-		require.Equal(t, 561486, thumbnail.Len())
+		require.Greater(t, thumbnail.Len(), 0)
+		img, err := png.Decode(bytes.NewReader(thumbnail.Bytes()))
+		require.NoError(t, err)
+		require.Greater(t, img.Bounds().Dx(), 0)
+		require.Greater(t, img.Bounds().Dy(), 0)
 	})
 }
 

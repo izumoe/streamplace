@@ -118,19 +118,6 @@ async function mountEditor(onSave: ComponentProps<typeof BioEditor>["onSave"]) {
   };
 }
 
-it("passes responsive motion styles through the custom editor card", async () => {
-  const view = await mountEditor(async () => {});
-  try {
-    const card = view.container.querySelector("[data-bio-card]")!;
-    expect(card.classList.contains("motion-safe:transition-[left,top]")).toBe(
-      true,
-    );
-    expect(card.classList.contains("motion-reduce:transition-none")).toBe(true);
-  } finally {
-    await view.dispose();
-  }
-});
-
 it("locks mounted atomic controls and their open dialog until a save completes", async () => {
   let finishSave!: () => void;
   const saving = new Promise<void>((resolve) => {

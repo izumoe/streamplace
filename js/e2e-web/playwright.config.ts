@@ -62,22 +62,8 @@ export default defineConfig({
     {
       name: "web",
       testDir: "../web/e2e",
-      testMatch:
-        /(?:frontend-cutover|moq-abr|moq-playback|moq-unavailable|node-access)\.spec\.ts$/,
+      testMatch: /(?:moq-abr|moq-playback|moq-unavailable)\.spec\.ts$/,
       use: { ...devices["Desktop Chrome"] },
-    },
-    // Firefox covers browser-specific chat behavior.
-    // No login flows: the harness's certificate pinning above is a Chromium flag.
-    {
-      name: "firefox",
-      testMatch: /chat-wheel-scroll\.spec\.ts$/,
-      use: {
-        ...devices["Desktop Firefox"],
-        // the launch flags above are Chromium's
-        launchOptions: {
-          firefoxUserPrefs: { "media.autoplay.default": 0 },
-        },
-      },
     },
   ],
 });

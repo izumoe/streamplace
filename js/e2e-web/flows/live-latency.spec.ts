@@ -1,13 +1,13 @@
 import { expect, test } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
-import { observeAudioOutput } from "./audio-observer";
 import {
   analyzeCadence,
   analyzePresentation,
   analyzeRtp,
-} from "./live-latency-analysis";
+} from "../../core/src/lib/live-latency-analysis";
+import { makeLatencyMarker } from "../../core/src/lib/live-latency-marker";
+import { observeAudioOutput } from "./audio-observer";
 import { createLatencyExperiment } from "./live-latency-browser";
-import { makeLatencyMarker } from "./live-latency-marker";
 
 // WHIP uses a temporary private stream key, which must not enter traces.
 test.use({

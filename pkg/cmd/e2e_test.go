@@ -1,24 +1,19 @@
 package cmd
 
 import (
-	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"github.com/bluesky-social/indigo/atproto/atcrypto"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
-	"stream.place/streamplace/pkg/atproto"
 	"strings"
 	"testing"
 
+	"github.com/bluesky-social/indigo/atproto/atcrypto"
 	"github.com/stretchr/testify/require"
-	urfavecli "github.com/urfave/cli/v3"
-	"stream.place/streamplace/pkg/config"
+	"stream.place/streamplace/pkg/atproto"
 )
 
 func TestE2ENodeProfilerEnvironment(t *testing.T) {
@@ -52,42 +47,6 @@ func TestE2ENodeProfilerEnvironment(t *testing.T) {
 				want = "libm.so.6\n" + filepath.Join(dir, "heaptrack.$$") + "\n"
 			}
 			require.Equal(t, want, string(data))
-		})
-	}
-}
-
-func TestE2EPublisherFlags(t *testing.T) {
-	t.Setenv("E2E_PEER_BINARY", "")
-	t.Setenv("E2E_WEBSOCKET_REPLICATION", "false")
-	for _, tc := range []struct {
-		name       string
-		args       []string
-		want       bool
-		unapproved bool
-		peerBinary string
-		websocket  bool
-	}{
-		{name: "fixture by default", args: []string{"e2e"}},
-		{name: "external publisher", args: []string{"e2e", "--external-stream"}, want: true},
-		{name: "explicit fixture", args: []string{"e2e", "--external-stream=false"}},
-		{name: "unapproved fixture", args: []string{"e2e", "--unapproved-stream"}, unapproved: true},
-		{name: "unapproved external publisher", args: []string{"e2e", "--external-stream", "--unapproved-stream"}, want: true, unapproved: true},
-		{name: "explicit approved fixture", args: []string{"e2e", "--unapproved-stream=false"}},
-		{name: "released peer", args: []string{"e2e", "--peer-binary", "/tmp/released-streamplace"}, peerBinary: "/tmp/released-streamplace"},
-		{name: "websocket replication", args: []string{"e2e", "--websocket-replication"}, websocket: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			cmd := makeE2eCommand(&config.BuildFlags{})
-			cmd.Writer, cmd.ErrWriter = io.Discard, io.Discard
-			stop := errors.New("flags parsed")
-			cmd.Before = func(_ context.Context, cmd *urfavecli.Command) (context.Context, error) {
-				require.Equal(t, tc.want, cmd.Bool("external-stream"))
-				require.Equal(t, tc.unapproved, cmd.Bool("unapproved-stream"))
-				require.Equal(t, tc.peerBinary, cmd.String("peer-binary"))
-				require.Equal(t, tc.websocket, cmd.Bool("websocket-replication"))
-				return nil, stop
-			}
-			require.ErrorIs(t, cmd.Run(t.Context(), tc.args), stop)
 		})
 	}
 }

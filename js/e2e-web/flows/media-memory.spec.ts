@@ -6,8 +6,8 @@ import {
   readlink,
   writeFile,
 } from "node:fs/promises";
+import { makeLatencyMarker } from "../../core/src/lib/live-latency-marker";
 import { createLatencyExperiment } from "./live-latency-browser";
-import { makeLatencyMarker } from "./live-latency-marker";
 
 test.use({ trace: "off", video: "off" });
 test.skip(

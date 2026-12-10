@@ -313,9 +313,11 @@ Tests should protect meaningful behavior, realistic regressions, edge cases, pub
 For each test, be able to identify the failure or regression it is intended to catch. If that value is unclear, reconsider whether the test is necessary.
 
 - Test behavior at the layer where its logic lives. Add higher-level coverage when the integration between layers is itself worth protecting.
+- Prefer Vitest component/unit tests and Go `httptest`/package integration tests over Playwright (`js/e2e-web`, `js/web/e2e`) and Maestro (`.maestro`) E2E suites. Reserve browser/mobile E2E tests for flows that genuinely need a real browser or native runtime (live media/WebTransport/WebRTC/HLS playback, ABR, OAuth/DPoP redirects, COOP/COEP isolation, multi-node replication, or native mobile gestures/deep links).
 - Avoid asserting the same behavior at multiple layers without a distinct failure mode.
-- Avoid tests that merely restate straightforward implementation details.
+- Avoid tests that merely restate straightforward implementation details, tautologies (`body` visible), static file/copy/CSS regex lints, or zero-assertion harnesses.
 - Do not optimize for test count or coverage in isolation.
+- On upstream merges and catch-ups, audit incoming tests against these rules: drop redundant/tautology E2E specs and replace backend-only or pure-UI E2E specs with Go integration or Vitest tests rather than carrying them forward.
 
 ### Before you finish
 
