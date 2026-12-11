@@ -535,12 +535,12 @@ require (
 	star-tex.org/x/tex v0.7.1 // indirect
 )
 
-// Streamplace's moq-ffi fork (branch streamplace/cmaf-passthrough): v0.4.17
-// plus PublishCMAF, until upstream takes it. Keep in step with
+// Streamplace's moq-ffi 0.22 fork (branch streamplace/cmaf-passthrough-0.22):
+// v0.22.2 plus PublishCMAF, until upstream takes it. Keep in step with
 // subprojects/moq.wrap, which builds the native library from the same commit.
 replace (
-	moq.dev/moq => github.com/streamplace/moq/go/wrapper v0.0.0-20261017225858-0014d50204dd
-	moq.dev/moq-ffi => github.com/streamplace/moq/go/ffi v0.0.0-20261017225858-0014d50204dd
+	moq.dev/moq => github.com/izumoe/moq/go/wrapper v0.0.0-20261210201009-b457c1de7f57
+	moq.dev/moq-ffi => github.com/izumoe/moq/go/ffi v0.0.0-20261210201009-b457c1de7f57
 )
 
 replace github.com/streamplace/muxl/go => github.com/izumoe/muxl/go v0.3.7-0.20261115062010-2bdce7420345

@@ -64,9 +64,6 @@ export function observeAudioOutput() {
         port?: MessagePort;
         timestamp: number;
         data: Float32Array[];
-        control: SharedArrayBuffer;
-        state: SharedArrayBuffer;
-        rate: number;
       };
       if (!closed) {
         if (message?.type === "attach" && message.id && message.port) {
@@ -84,22 +81,11 @@ export function observeAudioOutput() {
             child.retire();
             children.delete(message.id);
           }
-        } else if (
-          message?.type === "init-shared" ||
-          message?.type === "init-post"
-        ) {
+        } else if (message?.type === "init") {
           if (!buffer) {
             buffer = { context, stalled: true, positions: [] };
             window.moqAudioBuffers!.push(buffer);
           }
-          buffer.shared =
-            message.type === "init-shared"
-              ? {
-                  control: new Int32Array(message.control),
-                  state: new BigInt64Array(message.state),
-                  rate: message.rate,
-                }
-              : undefined;
         } else if (message?.type === "data" && buffer) {
           buffer.end =
             message.timestamp +
@@ -145,11 +131,6 @@ declare global {
       end?: number;
       stalled: boolean;
       positions: { at: number; timestamp: number; stalled: boolean }[];
-      shared?: {
-        control: Int32Array;
-        state: BigInt64Array;
-        rate: number;
-      };
     }[];
   }
 }

@@ -1,7 +1,7 @@
 diff --git a/rs/moq-ffi/Cargo.toml b/rs/moq-ffi/Cargo.toml
 --- a/rs/moq-ffi/Cargo.toml
 +++ b/rs/moq-ffi/Cargo.toml
-@@ -17,7 +17,7 @@ ignored = ["getrandom"]
+@@ -15,7 +15,7 @@ ignored = ["getrandom"]
  
  [lib]
  name = "moq_ffi"
@@ -9,12 +9,12 @@ diff --git a/rs/moq-ffi/Cargo.toml b/rs/moq-ffi/Cargo.toml
 +crate-type = ["rlib"]
  
  [features]
- # On by default so every existing consumer (the language wrappers, `build.sh`)
+ # The OpenH264 software H.264 fallback (vendored C++) for video. Off for
 diff --git a/meson.build b/meson.build
 new file mode 100644
 --- /dev/null
 +++ b/meson.build
 @@ -0,0 +1,3 @@
 +# Source-only subproject. Streamplace's Cargo megazord builds moq-ffi.
-+project('moq-source', version: '0.4.17')
++project('moq-source', version: '0.22.2')
 +

@@ -11,6 +11,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 	official "moq.dev/moq"
+	moqjson "moq.dev/moq/json"
+	moqmedia "moq.dev/moq/media"
 	"stream.place/streamplace/pkg/bus"
 	"stream.place/streamplace/pkg/config"
 	"stream.place/streamplace/pkg/media"
@@ -91,17 +93,33 @@ func TestMoqStatsRequireEveryNode(t *testing.T) {
 	tls, err := moq.ManagedTLSFiles(t.TempDir(), cert.Certificate)
 	require.NoError(t, err)
 	require.NoError(t, tls.Sync())
-	tracks := make([]*official.JSONSnapshotProducer, 2)
+	tracks := make([]*moqjson.SnapshotProducer, 2)
+	clocks := make([]*moqmedia.CatalogProducer, 2)
 	stops := make([]context.CancelFunc, 2)
 	for node := range tracks {
 		origin := official.NewOriginProducer()
-		broadcast, err := origin.CreateBroadcast("")
+		route, err := origin.Route("", official.RouteOptions{Hidden: true})
+		require.NoError(t, err)
+		t.Cleanup(func() { route.Cancel() })
+		broadcast := route.Broadcast()
+		t.Cleanup(func() { _ = broadcast.Close() })
+		clocks[node], err = moqmedia.NewCatalogProducer(broadcast)
 		require.NoError(t, err)
 		zero := uint32(0)
-		tracks[node], err = broadcast.PublishJSONSnapshot("viewer/publisher.json", official.JSONSnapshotOptions{DeltaRatio: &zero})
+		timescale := uint64(1000)
+		rawTrack, err := broadcast.PublishTrack("viewer/publisher.json", &official.TrackInfo{
+			Timescale: &timescale,
+			Refresh:   official.TrackRefresh{Ratio: &zero},
+		})
 		require.NoError(t, err)
-		require.NoError(t, broadcast.Announce(official.Route{}))
-		server, err := official.Listen(ctx, "127.0.0.1:0", official.WithTLSCert(tls.CertPath), official.WithTLSKey(tls.KeyPath), official.WithServerPublishOrigin(origin))
+		tracks[node], err = moqjson.NewSnapshotProducer(broadcast, rawTrack, moqjson.SnapshotOptions{})
+		require.NoError(t, err)
+		require.NoError(t, route.Announce())
+		server, err := official.Listen(ctx, official.ServerConfig{
+			Bind:    "127.0.0.1:0",
+			TLS:     official.ServerTLS{Cert: []string{tls.CertPath}, Key: []string{tls.KeyPath}},
+			Publish: origin,
+		})
 		require.NoError(t, err)
 		served := make(chan error, 1)
 		nodeCtx, stop := context.WithCancel(ctx)
@@ -122,13 +140,15 @@ func TestMoqStatsRequireEveryNode(t *testing.T) {
 	defer func() { cancel(); require.ErrorIs(t, <-done, context.Canceled) }()
 	publish := func(node, count int) {
 		t.Helper()
+		ts, err := clocks[node].Now()
+		require.NoError(t, err)
 		require.NoError(t, tracks[node].Update(map[string]any{
 			"tenant/playback/" + did:          map[string]int{"broadcasts_started": count},
 			"tenant/playback/did:plc:foreign": map[string]int{"broadcasts_started": 7},
 			"tenant/playback/did:plc:unknown": map[string]int{"broadcasts_started": 7},
 			"tenant/playback/did:plc:preview": map[string]int{"broadcasts_started": 7},
 			"tenant/playback/did:plc:stale":   map[string]int{"broadcasts_started": 7},
-		}))
+		}, ts))
 	}
 	publish(0, 5)
 	// A node with no initial snapshot cannot contribute an authoritative zero.
@@ -177,14 +197,31 @@ func TestMoqStatsOverQUIC(t *testing.T) {
 	origin := official.NewOriginProducer()
 	// Relays scope the wire origin to the authorized URL root (cluster.subscriber).
 	// The standalone listener serves that already-scoped origin here.
-	broadcast, err := origin.CreateBroadcast("")
+	route, err := origin.Route("", official.RouteOptions{Hidden: true})
+	require.NoError(t, err)
+	defer route.Cancel()
+	broadcast := route.Broadcast()
+	defer broadcast.Close()
+	clock, err := moqmedia.NewCatalogProducer(broadcast)
 	require.NoError(t, err)
 	zero := uint32(0)
-	track, err := broadcast.PublishJSONSnapshot("viewers/publisher.json", official.JSONSnapshotOptions{DeltaRatio: &zero})
+	timescale := uint64(1000)
+	rawTrack, err := broadcast.PublishTrack("viewers/publisher.json", &official.TrackInfo{
+		Timescale: &timescale,
+		Refresh:   official.TrackRefresh{Ratio: &zero},
+	})
 	require.NoError(t, err)
-	require.NoError(t, track.Update(map[string]any{"tenant/playback/did:plc:test": map[string]int{"broadcasts_started": 7, "broadcasts_ended": 2}}))
-	require.NoError(t, broadcast.Announce(official.Route{}))
-	server, err := official.Listen(ctx, "127.0.0.1:0", official.WithTLSCert(tls.CertPath), official.WithTLSKey(tls.KeyPath), official.WithServerPublishOrigin(origin))
+	track, err := moqjson.NewSnapshotProducer(broadcast, rawTrack, moqjson.SnapshotOptions{})
+	require.NoError(t, err)
+	ts, err := clock.Now()
+	require.NoError(t, err)
+	require.NoError(t, track.Update(map[string]any{"tenant/playback/did:plc:test": map[string]int{"broadcasts_started": 7, "broadcasts_ended": 2}}, ts))
+	require.NoError(t, route.Announce())
+	server, err := official.Listen(ctx, official.ServerConfig{
+		Bind:    "127.0.0.1:0",
+		TLS:     official.ServerTLS{Cert: []string{tls.CertPath}, Key: []string{tls.KeyPath}},
+		Publish: origin,
+	})
 	require.NoError(t, err)
 	defer server.Close()
 	served := make(chan error, 1)
@@ -209,7 +246,9 @@ func TestMoqStatsOverQUIC(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
-	require.NoError(t, track.Update(map[string]any{}))
+	ts2, err := clock.Now()
+	require.NoError(t, err)
+	require.NoError(t, track.Update(map[string]any{}, ts2))
 	select {
 	case got := <-updates:
 		require.Empty(t, got, "an empty snapshot clears the prior viewers")

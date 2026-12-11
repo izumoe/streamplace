@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"golang.org/x/sync/errgroup"
-	official "moq.dev/moq"
+	moqjson "moq.dev/moq/json"
 	"stream.place/streamplace/pkg/placestream"
 	"stream.place/streamplace/pkg/statedb"
 )
@@ -69,7 +69,7 @@ func (r *WebsocketReplicator) watchMoqStats(ctx context.Context, rawURL, track, 
 		cancel()
 		return err
 	}
-	consumer, err := broadcast.SubscribeJSONSnapshot(setup, track, official.JSONSubscribeOptions{})
+	consumer, err := moqjson.NewSnapshotConsumer(broadcast, track, moqjson.SnapshotConsumerOptions{})
 	if err != nil {
 		cancel()
 		return err
@@ -83,7 +83,7 @@ func (r *WebsocketReplicator) watchMoqStats(ctx context.Context, rawURL, track, 
 	if first == nil {
 		return io.EOF
 	}
-	counts, err := moqViewerSnapshot(*first, prefix)
+	counts, err := moqViewerSnapshot(first.Value, prefix)
 	if err != nil {
 		return err
 	}
@@ -99,7 +99,7 @@ func (r *WebsocketReplicator) watchMoqStats(ctx context.Context, rawURL, track, 
 			if value == nil {
 				return io.EOF
 			}
-			counts, err := moqViewerSnapshot(*value, prefix)
+			counts, err := moqViewerSnapshot(value.Value, prefix)
 			if err != nil {
 				return err
 			}

@@ -163,9 +163,14 @@ test("MoQ cold startup allows discovery and the requested playout buffer", async
   await player.hover();
   await player.locator('button[title="Unmute"]').click();
   await expectAudioPlaying(page, testInfo);
-  expect(audioMessages).toContain(
-    "[audio] using SharedArrayBuffer audio buffer",
-  );
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          window.moqAudioBuffers?.some((buffer) => !buffer.stalled) ?? false,
+      ),
+    )
+    .toBe(true);
   expect(audioMessages.some((message) => message.includes("unavailable"))).toBe(
     false,
   );
@@ -295,16 +300,7 @@ test("Enhanced RTMP keeps same-height H264 tracks distinct and decodes supported
 async function checkMoqPlayback(
   { page, request }: { page: Page; request: APIRequestContext },
   testInfo: TestInfo,
-  audioPath: "shared" | "postMessage",
 ) {
-  if (audioPath === "postMessage") {
-    await page.addInitScript(() => {
-      Object.defineProperty(window, "SharedArrayBuffer", {
-        configurable: true,
-        value: undefined,
-      });
-    });
-  }
   const pageErrors: string[] = [];
   page.on("pageerror", (error) => pageErrors.push(error.message));
   const network = await page.context().newCDPSession(page);
@@ -454,37 +450,17 @@ async function checkMoqPlayback(
     type AudioBuffer = NonNullable<Window["moqAudioBuffers"]>[number];
     let buffer: AudioBuffer | undefined;
     let headroomMs: number | undefined;
-    // @moq/watch 0.6.6 shares WRITE/STALLED/TIMELINE in control and packs
-    // the mutation epoch and READ into the high/low halves of state.
-    const sharedPosition = (shared: NonNullable<AudioBuffer["shared"]>) => ({
-      read: Number(Atomics.load(shared.state, 0) & 0xffffffffn) | 0,
-      write: Atomics.load(shared.control, 0),
-      stalled: Atomics.load(shared.control, 2) !== 0,
-      timeline: Atomics.load(shared.control, 3),
-      latencyMs: (Atomics.load(shared.control, 1) / shared.rate) * 1000,
-    });
     do {
-      buffer = window.moqAudioBuffers!.find((output) => {
-        if (output.context.state !== "running") return false;
-        if (output.shared) {
-          const position = sharedPosition(output.shared);
-          return !position.stalled && position.timeline > 0;
-        }
-        return (
+      buffer = window.moqAudioBuffers!.find(
+        (output) =>
+          output.context.state === "running" &&
           !output.stalled &&
           output.end !== undefined &&
-          output.positions.length > 0
-        );
-      });
-      if (buffer?.shared) {
-        const position = sharedPosition(buffer.shared);
-        headroomMs =
-          (((position.write - position.read) | 0) / buffer.shared.rate) * 1000;
-      } else {
-        headroomMs = buffer
-          ? (buffer.end! - buffer.positions.at(-1)!.timestamp) / 1000
-          : undefined;
-      }
+          output.positions.length > 0,
+      );
+      headroomMs = buffer
+        ? (buffer.end! - buffer.positions.at(-1)!.timestamp) / 1000
+        : undefined;
       if (headroomMs !== undefined && headroomMs >= requiredHeadroomMs) break;
       await new Promise((resolve) => setTimeout(resolve, 5));
     } while (performance.now() < deadline);
@@ -496,23 +472,13 @@ async function checkMoqPlayback(
     }
     const positionCount = buffer.positions.length;
     const before = audible();
-    const sharedBefore = buffer.shared
-      ? sharedPosition(buffer.shared)
-      : undefined;
     const start = performance.now();
     while (performance.now() - start < 200) {
       // Native audio keeps rendering through actual main-thread pressure.
     }
     const after = audible();
     const blockedMs = performance.now() - start;
-    const sharedAfter = buffer.shared
-      ? sharedPosition(buffer.shared)
-      : undefined;
-    // The shared path updates Atomics directly and sends no cursor messages.
-    // Only the postMessage path has native reports queued during the stall.
-    if (!buffer.shared) {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
     return {
       before,
       after,
@@ -520,17 +486,6 @@ async function checkMoqPlayback(
       startedAt: performance.timeOrigin + start,
       headroomMs,
       positions: buffer.positions.slice(positionCount),
-      shared:
-        sharedBefore && sharedAfter && buffer.shared
-          ? {
-              before: sharedBefore,
-              after: sharedAfter,
-              advancedMs:
-                (((sharedAfter.read - sharedBefore.read) | 0) /
-                  buffer.shared.rate) *
-                1000,
-            }
-          : undefined,
     };
   }, requiredHeadroomMs);
   await testInfo.attach("native-audio-main-thread-stall", {
@@ -540,28 +495,17 @@ async function checkMoqPlayback(
   expect(audioDuringStall.headroomMs).toBeGreaterThanOrEqual(
     requiredHeadroomMs,
   );
-  expect(Boolean(audioDuringStall.shared)).toBe(audioPath === "shared");
   expect(audioDuringStall.before).toBe(true);
   expect(audioDuringStall.after).toBe(true);
-  if (audioDuringStall.shared) {
-    expect(audioDuringStall.shared.after.timeline).toBe(
-      audioDuringStall.shared.before.timeline,
-    );
-    expect(audioDuringStall.shared.after.stalled).toBe(false);
-    expect(audioDuringStall.shared.advancedMs).toBeGreaterThanOrEqual(
-      audioDuringStall.blockedMs - 50,
-    );
-  } else {
-    expect(audioDuringStall.positions.length).toBeGreaterThan(5);
-    expect(
-      audioDuringStall.positions.every(
-        (position, index, positions) =>
-          !position.stalled &&
-          (index === 0 || position.timestamp > positions[index - 1].timestamp),
-      ),
-      "the native audio cursor advances throughout receiver pressure",
-    ).toBe(true);
-  }
+  expect(audioDuringStall.positions.length).toBeGreaterThan(5);
+  expect(
+    audioDuringStall.positions.every(
+      (position, index, positions) =>
+        !position.stalled &&
+        (index === 0 || position.timestamp > positions[index - 1].timestamp),
+    ),
+    "the native audio cursor advances throughout receiver pressure",
+  ).toBe(true);
   const decoded = await page.evaluate(() =>
     window.moqVideoDecoders!.map(({ maxPending, queues, outputs, errors }) => ({
       maxPending,
@@ -822,12 +766,10 @@ async function checkMoqPlayback(
   expect(pageErrors).toEqual([]);
 }
 
-for (const audioPath of ["shared", "postMessage"] as const) {
-  test(`MoQ plays real video and audio, pauses, and releases resources on transport switch (${audioPath})`, async ({
-    page,
-    request,
-  }, testInfo) => checkMoqPlayback({ page, request }, testInfo, audioPath));
-}
+test("MoQ plays real video and audio, pauses, and releases resources on transport switch", async ({
+  page,
+  request,
+}, testInfo) => checkMoqPlayback({ page, request }, testInfo));
 
 test("MoQ connection loss falls back to a live transport that decodes video", async ({
   page,

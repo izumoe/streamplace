@@ -15,6 +15,7 @@ import (
 	"github.com/fxamacker/cbor/v2"
 	"github.com/stretchr/testify/require"
 	official "moq.dev/moq"
+	moqmedia "moq.dev/moq/media"
 	"stream.place/streamplace/pkg/bus"
 	"stream.place/streamplace/pkg/config"
 	"stream.place/streamplace/pkg/media"
@@ -94,7 +95,7 @@ func TestMoqPlaybackPublishesOptionalSignedStemBroadcast(t *testing.T) {
 			client := moqStemPlaybackClient(t, ctx, b)
 			parent, err := requestMoqBroadcast(ctx, client, "playback/"+streamer)
 			require.NoError(t, err)
-			catalog, err := parent.Catalog(ctx)
+			catalog, err := moqmedia.CatalogSnapshot(ctx, parent)
 			require.NoError(t, err)
 			require.Contains(t, catalog.Audio, "audio2")
 			require.NotContains(t, catalog.Audio, "audio4", "old viewers must see only full-mix codec alternatives")
@@ -112,7 +113,7 @@ func TestMoqPlaybackPublishesOptionalSignedStemBroadcast(t *testing.T) {
 			require.Equal(t, "Music: 音楽", metadata.AudioStems[0].Label)
 			child, err := requestMoqBroadcast(ctx, client, "playback/"+streamer+"/audio-g2")
 			require.NoError(t, err)
-			childCatalog, err := child.Catalog(ctx)
+			childCatalog, err := moqmedia.CatalogSnapshot(ctx, child)
 			require.NoError(t, err)
 			require.Empty(t, childCatalog.Video)
 			require.Contains(t, childCatalog.Audio, "audio4")
@@ -123,7 +124,7 @@ func TestMoqPlaybackPublishesOptionalSignedStemBroadcast(t *testing.T) {
 			require.NoError(t, err)
 			require.NotNil(t, group)
 			var received []byte
-			for frame, err := range group.Frames(ctx) {
+			for frame, err := range group.All(ctx) {
 				require.NoError(t, err)
 				received = append(received, frame.Payload...)
 			}
@@ -138,7 +139,7 @@ func TestMoqPlaybackPublishesOptionalSignedStemBroadcast(t *testing.T) {
 			nextPublic, err := track.NextGroup(ctx)
 			require.NoError(t, err, "renaming a stem must not change its decoder configuration")
 			require.NotNil(t, nextPublic)
-			for _, err := range nextPublic.Frames(ctx) {
+			for _, err := range nextPublic.All(ctx) {
 				require.NoError(t, err)
 			}
 			nextPublic.Cancel()
@@ -150,7 +151,7 @@ func TestMoqPlaybackPublishesOptionalSignedStemBroadcast(t *testing.T) {
 				require.NotErrorIs(t, oldErr, context.DeadlineExceeded)
 			}
 			require.Eventually(t, func() bool {
-				current, err := parent.Catalog(ctx)
+				current, err := moqmedia.CatalogSnapshot(ctx, parent)
 				if err != nil {
 					return false
 				}
@@ -168,7 +169,7 @@ func TestMoqPlaybackPublishesOptionalSignedStemBroadcast(t *testing.T) {
 			require.NoError(t, err)
 			require.NotNil(t, fresh)
 			var freshBytes []byte
-			for frame, err := range fresh.Frames(ctx) {
+			for frame, err := range fresh.All(ctx) {
 				require.NoError(t, err)
 				freshBytes = append(freshBytes, frame.Payload...)
 			}
@@ -184,7 +185,7 @@ func TestMoqPlaybackPublishesOptionalSignedStemBroadcast(t *testing.T) {
 			}
 			next, err := track.NextGroup(ctx)
 			if err != nil {
-				code, ok := official.ProtocolError(err)
+				code, ok := official.ProtocolErrorOf(err)
 				require.True(t, ok, "private child shutdown must be a protocol close")
 				require.Equal(t, official.ProtocolKindApp, code.Kind)
 				require.Equal(t, uint32(404+64), code.Code)
@@ -192,7 +193,7 @@ func TestMoqPlaybackPublishesOptionalSignedStemBroadcast(t *testing.T) {
 			require.Nil(t, next, "a private source retires the child without publishing private samples")
 			if ending == "private source" {
 				require.Eventually(t, func() bool {
-					current, err := parent.Catalog(ctx)
+					current, err := moqmedia.CatalogSnapshot(ctx, parent)
 					if err != nil {
 						return false
 					}
@@ -367,7 +368,7 @@ func TestMoqPlaybackCustomNamesFollowCatalogRoles(t *testing.T) {
 				defer mainAudio.Cancel()
 				initial, err := mainAudio.NextGroup(ctx)
 				require.NoError(t, err)
-				for _, err := range initial.Frames(ctx) {
+				for _, err := range initial.All(ctx) {
 					require.NoError(t, err)
 				}
 				initial.Cancel()
@@ -378,7 +379,7 @@ func TestMoqPlaybackCustomNamesFollowCatalogRoles(t *testing.T) {
 				require.NoError(t, err, "a custom audio name must allow display-label changes")
 				require.NotNil(t, nextAudio)
 				var received []byte
-				for frame, err := range nextAudio.Frames(ctx) {
+				for frame, err := range nextAudio.All(ctx) {
 					require.NoError(t, err)
 					received = append(received, frame.Payload...)
 				}
@@ -388,12 +389,12 @@ func TestMoqPlaybackCustomNamesFollowCatalogRoles(t *testing.T) {
 				require.Equal(t, want["mix"], received)
 			}
 
-			for _, err := range group.Frames(ctx) {
+			for _, err := range group.All(ctx) {
 				require.NoError(t, err)
 			}
 			group.Cancel()
 			require.Eventually(t, func() bool {
-				catalog, err := parent.Catalog(ctx)
+				catalog, err := moqmedia.CatalogSnapshot(ctx, parent)
 				return err == nil && len(catalog.Audio) == 1 && catalog.Audio[tc.main].Codec == "opus" && len(catalog.Video) == 1
 			}, time.Second, time.Millisecond, "main selection must follow signed audio role, not the rendition name")
 			next, err := video.NextGroup(ctx)

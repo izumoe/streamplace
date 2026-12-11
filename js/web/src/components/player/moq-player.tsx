@@ -132,10 +132,12 @@ export function MoQPlayer(props: MoQPlayerProps) {
     const watchdog = setInterval(() => {
       const now = Date.now();
       const state = propsRef.current;
-      const video = player?.renderer.out.timestamp.peek();
-      const audio = player?.mixer
-        ? player.mixer.out.timestamp.peek()
-        : player?.audio.out.timestamp.peek();
+      const video = player?.renderer.out.timestamp.peek()?.asMillis();
+      const audio = (
+        player?.mixer
+          ? player.mixer.out.timestamp.peek()
+          : player?.audio.out.timestamp.peek()
+      )?.asMillis();
       if (video !== undefined) videoStarted = true;
       const audioRenditions =
         player?.audio.source.out.catalog.peek()?.renditions;
@@ -168,7 +170,8 @@ export function MoQPlayer(props: MoQPlayerProps) {
         ? STALL_TIMEOUT_MS
         : Math.min(
             STALL_TIMEOUT_MS,
-            FIRST_FRAME_TIMEOUT_MS + (player?.sync.out.delay.peek() ?? 0),
+            FIRST_FRAME_TIMEOUT_MS +
+              (player?.sync.out.delay.peek()?.asMillis() ?? 0),
           );
       if (
         now - lastVideoProgress >= videoTimeout ||
@@ -185,10 +188,13 @@ export function MoQPlayer(props: MoQPlayerProps) {
       }
       if (!player) return;
       const decoded = player.video.out.stats.peek();
-      const frames = decoded?.frameCount ?? 0;
+      const frames = decoded?.frames ?? 0;
       const config = player.video.source.out.config.peek();
       const display = player.video.out.display.peek();
-      const bufferedEnd = player.video.out.buffered.peek().at(-1)?.end;
+      const bufferedEnd = player.video.out.buffered
+        .peek()
+        .at(-1)
+        ?.end.asMillis();
       const target = controlsRef.current?.target.peek();
       const reference = player.sync.out.reference.peek();
       const catalog = player.broadcast.out.catalog.peek();
@@ -206,9 +212,9 @@ export function MoQPlayer(props: MoQPlayerProps) {
           reference === undefined || video === undefined
             ? undefined
             : Math.max(0, performance.now() - reference - video) / 1000,
-        playbackDelayMs: player.sync.out.delay.peek(),
+        playbackDelayMs: player.sync.out.delay.peek().asMillis(),
         publicationBatchMs: catalog && getMoqBatchDuration(catalog),
-        roundTripTimeMs: connection?.probe.peek()?.rtt,
+        roundTripTimeMs: connection?.probe.peek()?.rtt?.asMillis(),
         avSyncMs:
           video === undefined ||
           audio === undefined ||
@@ -266,7 +272,6 @@ export function MoQPlayer(props: MoQPlayerProps) {
         };
         const currentConnection = (connection = new Watch.Net.Connection({
           url: source.url,
-          discovery: false,
           websocket: { enabled: false },
           webtransport: source.certificateHash
             ? {
@@ -276,18 +281,32 @@ export function MoQPlayer(props: MoQPlayerProps) {
         }));
         const currentPlayer = (player = new Watch.Player({
           origin: currentConnection.origin,
-          probe: currentConnection.probe,
           name: Watch.Net.Path.from(source.name),
-          announced: false,
+          follow: false,
           catalogFormat: "hang",
-          canvas: canvas ?? undefined,
-          ...controls,
+          paused: controls.paused,
+          video: {
+            canvas: canvas ?? undefined,
+            target: controls.target,
+          },
+          audio: {
+            muted: controls.muted,
+            volume: controls.volume,
+            stems: controls.audioStems,
+            mix: controls.audioMix,
+          },
+          viewer: {
+            viewers: currentConnection.viewers,
+          },
         }));
         effects = new Watch.Signals.Effect();
         const publicationJitter = new Watch.Signals.Signal<
-          Watch.Net.Time.Milli | undefined
+          Watch.Clock.Duration | undefined
         >(undefined);
-        effects.cleanup(currentPlayer.sync.register(publicationJitter));
+        const floorTrack = currentPlayer.sync.track({
+          target: publicationJitter,
+        });
+        effects.cleanup(() => floorTrack.close());
         effects.run((effect) => {
           const catalog = effect.get(currentPlayer.broadcast.out.catalog);
           if (catalog === undefined) {
@@ -296,14 +315,18 @@ export function MoQPlayer(props: MoQPlayerProps) {
             controls.muted.set(true);
             return;
           }
-          const floor = getMoqPlaybackFloor(catalog, publicationJitter.peek());
+          const floor = getMoqPlaybackFloor(
+            catalog,
+            publicationJitter.peek()?.asMillis(),
+          );
           if (floor === undefined)
             return unavailable("invalid publication timing");
-          const requiredDelay = Watch.Net.Time.Milli(floor);
+          const requiredDelay = Watch.Clock.Duration.millis(floor);
           publicationJitter.set(requiredDelay);
           // Signals propagate asynchronously; wait for the SDK to size its buffer.
-          const ready =
-            effect.get(currentPlayer.sync.out.delay) >= requiredDelay;
+          const ready = !effect
+            .get(currentPlayer.sync.out.delay)
+            .lt(requiredDelay);
           controlsRef.current = ready ? controls : null;
           controls.muted.set(!ready || propsRef.current.muted);
           if (ready) {

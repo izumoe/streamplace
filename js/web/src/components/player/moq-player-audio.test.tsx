@@ -16,21 +16,21 @@ const fixture = vi.hoisted(() => ({
 type Playback = {
   mixer?: {
     out: {
-      timestamp: Watch.Signals.Signal<Watch.Net.Time.Milli | undefined>;
+      timestamp: Watch.Signals.Signal<Watch.Clock.Duration | undefined>;
       stalled: Watch.Signals.Signal<boolean>;
     };
   };
   sync: Watch.Sync;
   renderer: {
     out: {
-      timestamp: Watch.Signals.Signal<Watch.Net.Time.Milli | undefined>;
+      timestamp: Watch.Signals.Signal<Watch.Clock.Duration | undefined>;
       visible: Watch.Signals.Signal<boolean>;
     };
   };
   audio: {
     source: Watch.Audio.Source;
     out: {
-      timestamp: Watch.Signals.Signal<Watch.Net.Time.Milli | undefined>;
+      timestamp: Watch.Signals.Signal<Watch.Clock.Duration | undefined>;
       stalled: Watch.Signals.Signal<boolean>;
     };
   };
@@ -49,7 +49,7 @@ vi.mock("@moq/watch", async (original) => {
     mixer = fixture.mixing
       ? {
           out: {
-            timestamp: new Signal<Watch.Net.Time.Milli | undefined>(undefined),
+            timestamp: new Signal<Watch.Clock.Duration | undefined>(undefined),
             stalled: new Signal(false),
             mode: new Signal<"main" | "loading" | "stems">("loading"),
             levels: new Signal<Record<number, number> | undefined>({ 2: 1 }),
@@ -68,17 +68,15 @@ vi.mock("@moq/watch", async (original) => {
     audio = {
       source: new sdk.Audio.Source({
         broadcast: this.broadcast as unknown as Watch.Broadcast,
-        supported: sdk.Audio.Decoder.supported,
       }),
       out: {
-        timestamp: new Signal<Watch.Net.Time.Milli | undefined>(undefined),
+        timestamp: new Signal<Watch.Clock.Duration | undefined>(undefined),
         stalled: new Signal(false),
       },
     };
     video = {
       source: new sdk.Video.Source({
         broadcast: this.broadcast as unknown as Watch.Broadcast,
-        supported: async () => true,
       }),
       out: {
         stats: new Signal(undefined),
@@ -131,6 +129,7 @@ vi.mock("@moq/watch", async (original) => {
       Connection: class {
         error = new Signal(undefined);
         probe = new Signal(undefined);
+        viewers = new Signal(undefined);
         close() {}
       },
     },
@@ -175,7 +174,7 @@ beforeEach(async () => {
   root = createRoot(container);
   unavailable = vi.fn<(reason?: string, error?: unknown) => void>();
   await import("@moq/watch");
-});
+}, 20_000);
 
 afterEach(async () => {
   await act(async () => root.unmount());
@@ -219,10 +218,12 @@ it("uses the active mix clock for A/V timing and progress when the main decoder 
   const player = fixture.player as Playback;
   for (const timestamp of [0, 8000, 11000]) {
     await act(async () => {
-      player.audio.out.timestamp.set(sdk.Net.Time.Milli(0));
+      player.audio.out.timestamp.set(sdk.Clock.Duration.millis(0));
       player.audio.out.stalled.set(true);
-      player.mixer!.out.timestamp.set(sdk.Net.Time.Milli(timestamp));
-      player.renderer.out.timestamp.set(sdk.Net.Time.Milli(timestamp + 100));
+      player.mixer!.out.timestamp.set(sdk.Clock.Duration.millis(timestamp));
+      player.renderer.out.timestamp.set(
+        sdk.Clock.Duration.millis(timestamp + 100),
+      );
       await vi.advanceTimersByTimeAsync(
         timestamp === 0 ? 1000 : timestamp === 8000 ? 8000 : 3000,
       );
@@ -257,7 +258,7 @@ it("reports progressing audio while video rendering is hidden", async () => {
   );
   const player = fixture.player as Playback;
   await act(async () => {
-    player.audio.out.timestamp.set(sdk.Net.Time.Milli(1000));
+    player.audio.out.timestamp.set(sdk.Clock.Duration.millis(1000));
     await vi.advanceTimersByTimeAsync(1000);
   });
   expect(reports).toEqual([{ sid: "", closed: false }]);
@@ -284,7 +285,7 @@ it("closes a session on full-page navigation, but keeps a cached page resumable"
   await render();
   await act(async () => {
     (fixture.player as Playback).audio.out.timestamp.set(
-      sdk.Net.Time.Milli(1000),
+      sdk.Clock.Duration.millis(1000),
     );
     await vi.advanceTimersByTimeAsync(1000);
     window.dispatchEvent(
@@ -337,7 +338,7 @@ it("falls back within the audio deadline when native decoding is unsupported", a
   );
   expect(warning.mock.calls).toEqual([
     [
-      "no supported audio renditions found:",
+      "[Source] no supported audio renditions found:",
       expect.objectContaining({ audio4: expect.any(Object) }),
     ],
   ]);
@@ -369,26 +370,29 @@ it("reports MoQ receiver timing from the real sync clock, without inventing broa
   const sdk = await import("@moq/watch");
   await render();
   const player = fixture.player as Playback;
+  const track = player.sync.track({
+    target: new sdk.Signals.Signal(undefined),
+  });
   await act(async () => {
-    player.sync.received(sdk.Net.Time.Milli(6000));
-    player.renderer.out.timestamp.set(sdk.Net.Time.Milli(4000));
-    player.audio.out.timestamp.set(sdk.Net.Time.Milli(3900));
+    track.received(sdk.Clock.Duration.millis(6000));
+    player.renderer.out.timestamp.set(sdk.Clock.Duration.millis(4000));
+    player.audio.out.timestamp.set(sdk.Clock.Duration.millis(3900));
     await vi.advanceTimersByTimeAsync(1000);
   });
   expect(stats).toMatchObject({
     liveEdgeDelay: 2,
-    playbackDelayMs: 1300,
+    playbackDelayMs: 1200,
     publicationBatchMs: 1000,
     avSyncMs: 100,
   });
   await act(async () => {
-    player.audio.out.timestamp.set(sdk.Net.Time.Milli(4100));
+    player.audio.out.timestamp.set(sdk.Clock.Duration.millis(4100));
     await vi.advanceTimersByTimeAsync(1000);
   });
   expect(stats?.avSyncMs).toBe(-100);
   await act(async () => {
-    player.renderer.out.timestamp.set(sdk.Net.Time.Milli(0));
-    player.audio.out.timestamp.set(sdk.Net.Time.Milli(0));
+    player.renderer.out.timestamp.set(sdk.Clock.Duration.millis(0));
+    player.audio.out.timestamp.set(sdk.Clock.Duration.millis(0));
     await vi.advanceTimersByTimeAsync(1000);
   });
   expect(stats?.avSyncMs).toBe(0);
@@ -409,8 +413,8 @@ it.each(["muted", "paused", "stalled"])(
     const player = fixture.player as Playback;
     await act(async () => {
       player.audio.out.stalled.set(state === "stalled");
-      player.audio.out.timestamp.set(sdk.Net.Time.Milli(0));
-      player.renderer.out.timestamp.set(sdk.Net.Time.Milli(528_870));
+      player.audio.out.timestamp.set(sdk.Clock.Duration.millis(0));
+      player.renderer.out.timestamp.set(sdk.Clock.Duration.millis(528_870));
       await vi.advanceTimersByTimeAsync(1000);
     });
     expect(stats?.avSyncMs).toBeUndefined();
@@ -427,10 +431,10 @@ it("allows the requested playout buffer before declaring first-frame startup sta
     player.renderer.out.visible.set(true);
     await vi.advanceTimersByTimeAsync(3000);
   });
-  expect(player.sync.out.delay.peek()).toBe(1300);
+  expect(player.sync.out.delay.peek().asMillis()).toBe(1200);
   expect(unavailable).not.toHaveBeenCalled();
   await act(async () => {
-    player.renderer.out.timestamp.set(sdk.Net.Time.Milli(0));
+    player.renderer.out.timestamp.set(sdk.Clock.Duration.millis(0));
     await vi.advanceTimersByTimeAsync(1000);
   });
   expect(unavailable).not.toHaveBeenCalled();
@@ -468,7 +472,7 @@ it("keeps the ten-second stall allowance after the first rendered frame disappea
   const player = fixture.player as Playback;
   await act(async () => {
     player.renderer.out.visible.set(true);
-    player.renderer.out.timestamp.set(sdk.Net.Time.Milli(0));
+    player.renderer.out.timestamp.set(sdk.Clock.Duration.millis(0));
     await vi.advanceTimersByTimeAsync(1000);
     player.renderer.out.timestamp.set(undefined);
     await vi.advanceTimersByTimeAsync(9999);

@@ -15,6 +15,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	official "moq.dev/moq"
+	moqmedia "moq.dev/moq/media"
 	"stream.place/streamplace/pkg/bus"
 	"stream.place/streamplace/pkg/config"
 	"stream.place/streamplace/pkg/gstinit"
@@ -176,23 +177,23 @@ func TestMoqPlaybackGroupsFollowVideoSyncFrames(t *testing.T) {
 				}
 				publish(input.first, true)
 				origin := official.NewOriginProducer()
-				requests, err := origin.Dynamic("", official.Route{})
+				requests, err := origin.Claim("", official.RouteOptions{})
 				require.NoError(t, err)
 				defer requests.Cancel()
 				done := make(chan struct{})
 				r := &WebsocketReplicator{bus: b, cli: &config.CLI{}}
 				go func() {
 					defer close(done)
-					request, err := requests.RequestedBroadcast(serveCtx)
-					if err == nil {
+					request, err := requests.Requested(serveCtx)
+					if err == nil && request != nil {
 						r.serveBroadcast(serveCtx, origin, request)
 					}
 				}()
 				defer func() {
 					stop()
-					<-done
+					<-done //nolint:errcheck // cancelled on purpose
 				}()
-				consumer, err := origin.Consume().RequestBroadcast(ctx, "playback/"+streamer)
+				consumer, err := origin.Consume().Request(ctx, "playback/"+streamer, nil)
 				require.NoError(t, err)
 				track, err := subscribeMoqTrack(ctx, consumer, "video1", moqSourcePriority)
 				require.NoError(t, err)
@@ -327,11 +328,11 @@ func TestMoqServesTheBus(t *testing.T) {
 	err = strict.consumeBroadcast(ctx, again, func([]byte) error { return nil }, nil)
 	require.ErrorContains(t, err, "catalog lists 2 tracks, over the limit of 1")
 
-	catalog, err := broadcast.Catalog(ctx)
+	catalog, err := moqmedia.CatalogSnapshot(ctx, broadcast)
 	require.NoError(t, err)
 	video, audio := catalog.Video["video1"], catalog.Audio["audio2"]
-	for name, container := range map[string]official.Container{"video1": video.Container, "audio2": audio.Container} {
-		cmaf, ok := container.(official.ContainerCmaf)
+	for name, container := range map[string]moqmedia.Container{"video1": video.Container, "audio2": audio.Container} {
+		cmaf, ok := container.(moqmedia.ContainerCmaf)
 		require.True(t, ok, "%s is a CMAF track", name)
 		require.NotEmpty(t, cmaf.Init, "%s carries its init", name)
 	}
@@ -368,7 +369,7 @@ func TestMoqServesTheBus(t *testing.T) {
 	early, err := requestMoqBroadcast(ctx, client, "playback/"+earlyStreamer)
 	require.NoError(t, err)
 	requireBatch := func(broadcast *official.BroadcastConsumer, duration time.Duration) {
-		catalog, err := broadcast.Catalog(ctx)
+		catalog, err := moqmedia.CatalogSnapshot(ctx, broadcast)
 		require.NoError(t, err)
 		require.Contains(t, catalog.Sections, "streamplace", "browser catalog carries actual publication buffering before playback begins")
 		var timing struct {
@@ -393,7 +394,7 @@ func TestMoqServesTheBus(t *testing.T) {
 					if err != nil {
 						return err
 					}
-					for frame, err := range group.Frames(ctx) {
+					for frame, err := range group.All(ctx) {
 						if err != nil {
 							group.Cancel()
 							return err
@@ -482,12 +483,17 @@ func TestMoqGroupIsBounded(t *testing.T) {
 		consumer, err := track.Consume(nil)
 		require.NoError(t, err)
 		defer consumer.Cancel()
-		group, err := track.AppendGroup()
-		require.NoError(t, err)
+		var group *official.GroupProducer
 		frame := make([]byte, 512<<10)
 		copy(frame, []byte{0, 0, 0, 8, 'u', 'u', 'i', 'd'})
-		for range frames {
-			require.NoError(t, group.WriteFrame(official.Frame{Payload: frame}))
+		for i := range frames {
+			f := official.Frame{Timestamp: official.Unscaled(0), Payload: frame}
+			if i == 0 {
+				group, err = track.AppendGroup(f)
+				require.NoError(t, err)
+			} else {
+				require.NoError(t, group.WriteFrame(f))
+			}
 		}
 		require.NoError(t, group.Finish())
 		g, err := consumer.NextGroup(ctx)
@@ -513,4 +519,114 @@ func TestMoqTrackLimitSpansCatalogUpdates(t *testing.T) {
 	require.Empty(t, added, "a name already read starts no second reader")
 	_, err = admitMoqTracks(seen, src, []string{"video101"}, 3)
 	require.ErrorContains(t, err, "catalog lists 4 tracks, over the limit of 3")
+}
+
+// A 0.22 node must interoperate bidirectionally with un-upgraded moq-lite-06
+// peers: negotiating moq-lite-06 without losing signed CMAF group boundaries.
+func TestMoqLite06PeerCompatibility(t *testing.T) {
+	require.NoError(t, muxl.Initialize())
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	segments := signedSegments(t, ctx)
+
+	runPair := func(t *testing.T, serverVersions, clientVersions []string) {
+		t.Helper()
+		pairCtx, stop := context.WithCancel(ctx)
+		defer stop()
+		b := bus.NewBus()
+		const streamer = "did:plc:lite06"
+		b.PublishSegment(pairCtx, streamer, moqSourceChannel, &bus.Seg{Muxl: segments[0], Published: true})
+
+		pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+		require.NoError(t, err)
+		addr := pc.LocalAddr().String()
+		require.NoError(t, pc.Close())
+		cert, err := moq.NewSelfSignedCert()
+		require.NoError(t, err)
+		tlsFiles, err := moq.ManagedTLSFiles(t.TempDir(), cert.Certificate)
+		require.NoError(t, err)
+		require.NoError(t, tlsFiles.Sync())
+
+		origin := official.NewOriginProducer()
+		requests, err := origin.Claim("", official.RouteOptions{})
+		require.NoError(t, err)
+		defer requests.Cancel()
+
+		srv, err := official.Listen(pairCtx, official.ServerConfig{
+			Bind:     addr,
+			Versions: serverVersions,
+			TLS:      official.ServerTLS{Cert: []string{tlsFiles.CertPath}, Key: []string{tlsFiles.KeyPath}},
+			Publish:  origin,
+		})
+		require.NoError(t, err)
+		defer srv.Close()
+
+		r := &WebsocketReplicator{bus: b, cli: &config.CLI{}}
+		served := make(chan error, 1)
+		go func() { served <- srv.Serve(pairCtx) }()
+		handled := make(chan struct{})
+		go func() {
+			defer close(handled)
+			for req, err := range requests.All(pairCtx) {
+				if err != nil {
+					return
+				}
+				go r.serveBroadcast(pairCtx, origin, req)
+			}
+		}()
+		defer func() {
+			stop()
+			_ = srv.Close()
+			<-handled
+			<-served //nolint:errcheck // cancelled on purpose
+		}()
+
+		moqURL := fmt.Sprintf("moqt://%s?%s=%s", srv.LocalAddr(), moq.CertHashParam, cert.Hash())
+		client, err := r.dialMoq(pairCtx, moqURL, func(cfg *official.ClientConfig) {
+			cfg.Versions = clientVersions
+		})
+		require.NoError(t, err)
+		defer client.Close()
+
+		broadcast, err := requestReplicationBroadcast(pairCtx, client, streamer)
+		require.NoError(t, err)
+
+		got := make(chan []byte, 4)
+		done := make(chan error, 1)
+		go func() {
+			done <- r.consumeBroadcast(pairCtx, broadcast, func(seg []byte) error {
+				got <- seg
+				return nil
+			}, func(context.Context, []byte) error { return nil })
+		}()
+
+		select {
+		case first := <-got:
+			require.Equal(t, segments[0], first)
+		case err := <-done:
+			t.Fatalf("broadcast ended before first segment: %v", err)
+		case <-pairCtx.Done():
+			t.Fatal(pairCtx.Err())
+		}
+
+		b.PublishSegment(pairCtx, streamer, moqSourceChannel, &bus.Seg{Muxl: segments[1], Published: true})
+		select {
+		case second := <-got:
+			require.Equal(t, segments[1], second)
+		case err := <-done:
+			t.Fatalf("broadcast ended before second segment: %v", err)
+		case <-pairCtx.Done():
+			t.Fatal(pairCtx.Err())
+		}
+
+		stop()
+		<-done //nolint:errcheck // cancelled on purpose
+	}
+
+	t.Run("upgraded server to moq-lite-06 client", func(t *testing.T) {
+		runPair(t, nil, []string{"moq-lite-06"})
+	})
+	t.Run("moq-lite-06 server to upgraded client", func(t *testing.T) {
+		runPair(t, []string{"moq-lite-06"}, nil)
+	})
 }

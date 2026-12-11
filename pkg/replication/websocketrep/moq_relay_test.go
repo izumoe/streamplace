@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	official "moq.dev/moq"
+	moqmedia "moq.dev/moq/media"
 	"stream.place/streamplace/pkg/bus"
 	"stream.place/streamplace/pkg/config"
 	"stream.place/streamplace/pkg/media"
@@ -24,7 +25,13 @@ func TestMoqRelayServesTheBusWithoutListener(t *testing.T) {
 	tlsFiles, err := moq.ManagedTLSFiles(t.TempDir(), cert.Certificate)
 	require.NoError(t, err)
 	require.NoError(t, tlsFiles.Sync())
-	relay, err := official.Listen(ctx, "127.0.0.1:0", official.WithTLSCert(tlsFiles.CertPath), official.WithTLSKey(tlsFiles.KeyPath))
+	proxyOrigin := official.NewOriginProducerWithConfig(official.OriginConfig{Proxy: true})
+	relay, err := official.Listen(ctx, official.ServerConfig{
+		Bind:    "127.0.0.1:0",
+		TLS:     official.ServerTLS{Cert: []string{tlsFiles.CertPath}, Key: []string{tlsFiles.KeyPath}},
+		Publish: proxyOrigin,
+		Consume: proxyOrigin,
+	})
 	require.NoError(t, err)
 	defer relay.Close()
 	relayDone := make(chan error, 1)
@@ -83,7 +90,7 @@ func testMoqRelayMedia(t *testing.T, ctx context.Context, cancel context.CancelF
 	}
 	playback, err := requestMoqBroadcast(ctx, client, "playback/"+streamer)
 	require.NoError(t, err)
-	catalog, err := playback.Catalog(ctx)
+	catalog, err := moqmedia.CatalogSnapshot(ctx, playback)
 	require.NoError(t, err)
 	require.Contains(t, catalog.Video, "video1")
 	require.Contains(t, catalog.Audio, "audio2")
@@ -114,7 +121,10 @@ func TestMoqRelayReconnects(t *testing.T) {
 	tlsFiles, err := moq.ManagedTLSFiles(t.TempDir(), cert.Certificate)
 	require.NoError(t, err)
 	require.NoError(t, tlsFiles.Sync())
-	relay, err := official.Listen(ctx, "127.0.0.1:0", official.WithTLSCert(tlsFiles.CertPath), official.WithTLSKey(tlsFiles.KeyPath))
+	relay, err := official.Listen(ctx, official.ServerConfig{
+		Bind: "127.0.0.1:0",
+		TLS:  official.ServerTLS{Cert: []string{tlsFiles.CertPath}, Key: []string{tlsFiles.KeyPath}},
+	})
 	require.NoError(t, err)
 	defer relay.Close()
 	sessions := make(chan *official.Session, 2)
@@ -122,11 +132,11 @@ func TestMoqRelayReconnects(t *testing.T) {
 	accepted := make(chan struct{})
 	go func() {
 		defer close(accepted)
-		for req, err := range relay.Requests(ctx) {
+		for req, err := range relay.All(ctx) {
 			if err != nil {
 				return
 			}
-			session, err := req.Accept(ctx)
+			session, err := req.Accept(ctx, nil, nil)
 			if err != nil {
 				acceptErrors <- err
 				return

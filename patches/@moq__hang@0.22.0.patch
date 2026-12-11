@@ -1,0 +1,86 @@
+diff --git a/cmaf/decode.d.ts b/cmaf/decode.d.ts
+index 23b4d55750ddac38822f4f43d0b06073f78e2087..67e9b171e1b1cd938886f726c6e50fa313bf621b 100644
+--- a/cmaf/decode.d.ts
++++ b/cmaf/decode.d.ts
+@@ -9,6 +9,8 @@ import type { Time } from "@moq/net";
+ export interface InitSegment {
+     /** Codec-specific description (avcC, hvcC, esds, dOps, etc.) */
+     description?: Uint8Array;
++    /** AV1 initialization OBUs from av1C, restored in WebCodecs key chunks. */
++    av1SequenceHeader?: Uint8Array;
+     /** Time units per second */
+     timescale: number;
+     /** Track ID from the init segment */
+diff --git a/cmaf/decode.js b/cmaf/decode.js
+index 1542f29591f488174b37f4c32d3501620015537e..e196ab3de49e7d865a09f227be8c03cb401c0b12 100644
+--- a/cmaf/decode.js
++++ b/cmaf/decode.js
+@@ -100,7 +100,7 @@ class Reader {
+     }
+ }
+ /** Visual sample entries whose codec configuration this decoder extracts. */
+-const VISUAL_ENTRIES = new Set(["avc1", "avc3", "hvc1", "hev1"]);
++const VISUAL_ENTRIES = new Set(["avc1", "avc3", "hvc1", "hev1", "av01"]);
+ /** Audio sample entries whose codec configuration this decoder extracts. */
+ const AUDIO_ENTRIES = new Set(["mp4a"]);
+ /**
+@@ -149,7 +149,11 @@ export function decodeInitSegment(init) {
+         throw new Error("No stsd box found in init segment");
+     }
+     // Extract the codec-specific description from the first sample entry.
+-    const description = extractDescription(entries[0]);
++    const entry = entries[0];
++    const configuration = extractDescription(entry);
++    // AV1 WebCodecs ignores description and requires initialization OBUs in key chunks.
++    const av1SequenceHeader = entry.type === "av01" ? configuration?.subarray(4) : undefined;
++    const description = entry.type === "av01" ? undefined : configuration;
+     // moov > mvex > trex for this track's default sample values: the bottom of the fallback chain
+     // when tfhd and trun don't specify them.
+     const mvex = child(moov, "mvex");
+@@ -167,6 +171,7 @@ export function decodeInitSegment(init) {
+     }
+     return {
+         description,
++        av1SequenceHeader,
+         timescale,
+         trackId,
+         kind,
+@@ -191,7 +196,7 @@ function extractDescription(entry) {
+     if (entry.payload.byteLength < fields)
+         throw new Error(`Truncated ${entry.type} sample entry`);
+     for (const box of boxes(entry.payload.subarray(fields))) {
+-        if (box.type === "avcC" || box.type === "hvcC") {
++        if (box.type === "avcC" || box.type === "hvcC" || box.type === "av1C") {
+             return new Uint8Array(box.payload);
+         }
+         if (box.type === "esds") {
+@@ -378,14 +383,24 @@ export function decodeDataSegment(segment, init, timestamp) {
+                 throw new Error(`Sample ${i} would overflow mdat: offset=${dataOffset}, size=${sampleSize}, mdatLength=${mdatData.length}`);
+             }
+             const sampleFlags = i === 0 && firstSampleFlags !== undefined ? firstSampleFlags : (entryFlags ?? defaultFlags);
+-            // Extract sample data
+-            const data = new Uint8Array(mdatData.slice(dataOffset, dataOffset + sampleSize));
+-            dataOffset += sampleSize;
+-            ptss.push(decodeTime + compositionOffset);
+-            const duration = Math.round((sampleDuration * 1_000_000) / init.timescale);
+             // Audio never reports a keyframe: every audio sample is a sync sample, and the group
+             // start is the consumer's to mark.
+             const keyframe = init.kind === "video" && isSync(sampleFlags);
++            // Restore AV1 initialization only in the decode payload, never in signed CMAF bytes.
++            const sampleData = mdatData.subarray(dataOffset, dataOffset + sampleSize);
++            const sequence = keyframe && init.av1SequenceHeader;
++            // A temporal delimiter may precede an in-band sequence header.
++            const sequenceOffset = sampleData[0] === 0x12 && sampleData[1] === 0 ? 2 : 0;
++            const prefix = sequence?.length && !sequence.every((byte, index) => sampleData[sequenceOffset + index] === byte)
++                ? sequence
++                : undefined;
++            const data = new Uint8Array((prefix?.length ?? 0) + sampleSize);
++            if (prefix)
++                data.set(prefix);
++            data.set(sampleData, prefix?.length ?? 0);
++            dataOffset += sampleSize;
++            ptss.push(decodeTime + compositionOffset);
++            const duration = Math.round((sampleDuration * 1_000_000) / init.timescale);
+             // Set below, once the earliest presentation time is known.
+             samples.push({ data, timestamp: 0, keyframe, duration });
+             decodeTime += sampleDuration;

@@ -1,8 +1,19 @@
 // @vitest-environment node
-import { type Broadcast, Hang, Player, Signals, Video } from "@moq/watch";
+import {
+  type Broadcast,
+  Clock,
+  Hang,
+  Net,
+  Player,
+  Signals,
+  Video,
+} from "@moq/watch";
 import { expect, it, vi } from "vitest";
 
 it("keeps the best supported resolution when a probe arrives without rendition bitrates", async () => {
+  vi.stubGlobal("VideoDecoder", {
+    isConfigSupported: async () => ({ supported: true }),
+  });
   const catalog = new Signals.Signal(
     Hang.Catalog.RootSchema.parse({
       video: {
@@ -30,8 +41,7 @@ it("keeps the best supported resolution when a probe arrives without rendition b
   // installed SDK, so this also verifies that its package patch is applied.
   const source = new Video.Source({
     broadcast: { out: { catalog } } as unknown as Broadcast,
-    supported: async () => true,
-    probe,
+    rate: new Signals.Derived([probe], (p) => p?.estimatedRecvRate),
   });
   try {
     await expect.poll(() => source.out.track.peek()).toBe("video3");
@@ -55,6 +65,7 @@ it("keeps the best supported resolution when a probe arrives without rendition b
     expect(source.out.track.peek()).toBe("video3");
   } finally {
     source.close();
+    vi.unstubAllGlobals();
   }
 });
 
@@ -107,12 +118,16 @@ it("reserves audio in the installed player's automatic video budget", async () =
   });
   const muted = new Signals.Signal(false);
   const probe = new Signals.Signal({ estimatedRecvRate: 2_000_000 });
+  const viewers = new Net.Bandwidth.Viewers(
+    new Signals.Derived([probe], (p) => p.estimatedRecvRate),
+  );
   const player = new Player({
     catalogFormat: "manual",
     catalog,
-    probe,
-    muted,
-    visible: "always",
+    delay: Clock.Duration.ZERO,
+    video: { visible: "always" },
+    audio: { muted },
+    viewer: { viewers },
   });
   try {
     await expect
@@ -123,12 +138,11 @@ it("reserves audio in the installed player's automatic video budget", async () =
     await expect.poll(() => player.video.source.out.track.peek()).toBe("high");
     muted.set(false);
     probe.set({ estimatedRecvRate: 100_000 });
-    await expect
-      .poll(() => player.video.source.in.target.peek()?.bitrate)
-      .toBe(0);
+    await expect.poll(() => player.video.source.in.rate.peek()).toBe(0);
     await expect.poll(() => player.video.source.out.track.peek()).toBe("low");
   } finally {
     player.close();
+    viewers.close();
     vi.unstubAllGlobals();
   }
 });
