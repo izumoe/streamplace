@@ -1,12 +1,12 @@
 package websocketrep
 
 import (
-	"encoding/json"
 	"fmt"
 	"slices"
 	"time"
 
 	official "moq.dev/moq"
+	moqmedia "moq.dev/moq/media"
 	"stream.place/streamplace/pkg/media"
 	"stream.place/streamplace/pkg/muxl"
 )
@@ -17,6 +17,7 @@ type moqAudioStem struct {
 }
 
 type moqStemBroadcast struct {
+	route     *official.Route
 	producer  *official.BroadcastProducer
 	tracks    moqTracks
 	announced bool
@@ -36,6 +37,9 @@ func (s *moqAudioStems) close() {
 	for group, child := range s.children {
 		child.tracks.finish()
 		_ = child.producer.Close()
+		if child.route != nil {
+			child.route.Cancel()
+		}
 		delete(s.children, group)
 	}
 	s.descriptors = nil
@@ -58,14 +62,14 @@ func (s *moqAudioStems) configure(cat *muxl.MuxlCatalog, parent moqTracks) error
 	for _, track := range selected {
 		group := track.AlternateGroup
 		if s.children[group] == nil {
-			producer, err := s.origin.CreateBroadcast(fmt.Sprintf("%s/audio-g%d", s.path, group))
+			route, err := s.origin.Route(fmt.Sprintf("%s/audio-g%d", s.path, group), official.RouteOptions{Hidden: true})
 			if err != nil {
 				return err
 			}
 			if s.children == nil {
 				s.children = map[uint32]*moqStemBroadcast{}
 			}
-			s.children[group] = &moqStemBroadcast{producer: producer, tracks: moqTracks{}}
+			s.children[group] = &moqStemBroadcast{route: route, producer: route.Broadcast(), tracks: moqTracks{}}
 		}
 		for name, current := range s.children[group].tracks {
 			if config, exists := cat.Audio.Renditions[name]; !exists || config.TrackID() != track.TrackID() {
@@ -79,6 +83,9 @@ func (s *moqAudioStems) configure(cat *muxl.MuxlCatalog, parent moqTracks) error
 		if !slices.ContainsFunc(descriptors, func(stem moqAudioStem) bool { return stem.AlternateGroup == group }) {
 			child.tracks.finish()
 			_ = child.producer.Close()
+			if child.route != nil {
+				child.route.Cancel()
+			}
 			delete(s.children, group)
 		}
 	}
@@ -94,7 +101,7 @@ func (s *moqAudioStems) catalog(parent *official.BroadcastProducer) error {
 			continue
 		}
 		if !child.announced {
-			if err := child.producer.Announce(official.Route{}); err != nil {
+			if err := child.route.Announce(); err != nil {
 				return err
 			}
 			child.announced = true
@@ -105,12 +112,12 @@ func (s *moqAudioStems) catalog(parent *official.BroadcastProducer) error {
 	if s.batch%time.Millisecond != 0 {
 		milliseconds++
 	}
-	data, err := json.Marshal(struct {
-		BatchDurationMS int64          `json:"batchDurationMs"`
-		AudioStems      []moqAudioStem `json:"audioStems,omitempty"`
-	}{BatchDurationMS: int64(milliseconds), AudioStems: ready})
+	cat, err := moqmedia.NewCatalogProducer(parent)
 	if err != nil {
 		return err
 	}
-	return parent.SetCatalogSection("streamplace", string(data))
+	return cat.SetSection("streamplace", struct {
+		BatchDurationMS int64          `json:"batchDurationMs"`
+		AudioStems      []moqAudioStem `json:"audioStems,omitempty"`
+	}{BatchDurationMS: int64(milliseconds), AudioStems: ready})
 }

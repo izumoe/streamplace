@@ -19,6 +19,7 @@ ADD docker/llvm-snapshot.key /etc/apt/keyrings/llvm-snapshot.key
 RUN dpkg --add-architecture arm64
 
 RUN apt update \
+  && apt upgrade -y \
   && apt install -y build-essential curl git openjdk-17-jdk unzip jq g++ python3-pip ninja-build \
   gcc-aarch64-linux-gnu g++-aarch64-linux-gnu qemu-user-static pkg-config \
   nasm zip bison flex expect \

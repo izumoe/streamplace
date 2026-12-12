@@ -1,0 +1,1396 @@
+diff -ruN --label a/js/watch/src --label b/js/watch/src a/js/watch/src b/js/watch/src
+--- a/js/watch/src
++++ b/js/watch/src
+@@ -48,12 +48,29 @@
+ 	priority: Getter<number>;
+ };
+ 
++/** Shared audio context and worklet target, e.g. for synchronized multi-stem mixing. */
++export type RenderTarget = {
++	context: Getter<AudioContext | undefined>;
++	root: Getter<AudioNode | undefined>;
++	attach: (props: {
++		channels: number;
++		rate: number;
++		delay: Duration;
++		buffered: boolean;
++		clock: Sync;
++		playing: Getter<boolean>;
++	}) => AudioBuffer;
++	discontinuity?: () => void;
++};
++
+ /** Constructor properties for {@link Decoder}. */
+ export type DecoderProps = Inputs<DecoderInput> & {
+ 	/** Rendition selector supplying encoded audio. */
+ 	source: Source;
+ 	/** Shared playback clock. */
+ 	sync: Sync;
++	/** Optional shared audio context and worklet target. */
++	renderer?: RenderTarget;
+ };
+ 
+ /** Signals the decoder derives. */
+@@ -170,6 +187,7 @@
+ 	readonly sync: Sync;
+ 	// Audio's hold on the clock: its target, startup span, and arrivals.
+ 	readonly #track: Track;
++	readonly #renderer?: RenderTarget;
+ 
+ 	readonly #out = {
+ 		error: new Signal<Error | undefined>(undefined),
+@@ -250,6 +268,7 @@
+ 
+ 		this.source = props.source;
+ 		this.sync = props.sync;
++		this.#renderer = props.renderer;
+ 		// The "auto" playout target this track needs, per doc/concept/audio-jitter.md.
+ 		const playout = this.#signals.computed((effect) => {
+ 			const measured = effect.get(this.#measured);
+@@ -420,7 +439,68 @@
+ 		});
+ 	}
+ 
++	#attachRing(effect: Effect, ring: AudioBuffer): void {
++		effect.cleanup(() => ring.close());
++		// An end read before the ring existed, such as a cold join during a mute, still declares
++		// the silence.
++		const end = this.#terminal.end;
++		if (end !== undefined) this.#declare(end - this.#terminal.delay, ring);
++		effect.set(this.#ring, ring);
++
++		// Mirror ring state (timestamp/stalled) onto our public signals, until the ring closes.
++		effect.run((inner) => {
++			const ts = Duration.micros(inner.get(ring.timestamp));
++			this.#out.timestamp.set(ts);
++			this.#trimDecodeBuffered(ts);
++		});
++		effect.cleanup(() => this.#out.timestamp.set(undefined));
++		effect.run((inner) => {
++			this.#out.stalled.set(inner.get(ring.stalled) && !inner.get(ring.silent));
++		});
++		effect.cleanup(() => this.#out.stalled.set(true));
++		// Each ring counts from zero, so add only what this one counted to the cumulative stats.
++		let counted = 0;
++		effect.run((inner) => {
++			const underruns = inner.get(ring.underruns);
++			const added = underruns - counted;
++			counted = underruns;
++			if (added <= 0) return;
++			const phase = this.#phase.peek();
++			const key = phase.kind === "running" ? phase.key : undefined;
++			this.#count(key, { underruns: added }, (stats) => ({ underruns: stats.underruns + added }));
++		});
++		let skipped = 0;
++		effect.run((inner) => {
++			const skips = inner.get(ring.skips);
++			const added = skips - skipped;
++			skipped = skips;
++			if (added <= 0) return;
++			this.#count(undefined, {}, (stats) => ({ skips: stats.skips + added }));
++		});
++		// Each ring's totals start at zero too, so carry each forward by its rise.
++		let trimmed = Duration.ZERO;
++		let accelerated = Duration.ZERO;
++		effect.run((inner) => {
++			const total = inner.get(ring.trimmed);
++			const added = total.sub(trimmed);
++			trimmed = total;
++			if (added.gt(Duration.ZERO))
++				this.#count(undefined, {}, (stats) => ({ trimmed: stats.trimmed.add(added) }));
++		});
++		effect.run((inner) => {
++			const total = inner.get(ring.accelerated);
++			const added = total.sub(accelerated);
++			accelerated = total;
++			if (added.gt(Duration.ZERO)) {
++				this.#count(undefined, {}, (stats) => ({ accelerated: stats.accelerated.add(added) }));
++			}
++		});
++	}
++
+ 	#runWorklet(effect: Effect): void {
++		if (this.#renderer) {
++			effect.set(this.#out.context, effect.get(this.#renderer.context));
++		}
+ 		// It takes a second or so to initialize the AudioContext/AudioWorklet, so do it even if disabled.
+ 		// This is less efficient for video-only playback but makes muting/unmuting instant.
+ 		const shape = effect.get(this.#shape);
+@@ -435,6 +515,22 @@
+ 		// Expose the rate the graph actually runs at.
+ 		effect.set(this.#out.sampleRate, sampleRate);
+ 
++		if (this.#renderer) {
++			const root = effect.get(this.#renderer.root);
++			if (!root) return;
++			const ring = this.#renderer.attach({
++				channels: channelCount,
++				rate: sampleRate,
++				delay: this.sync.out.delay.peek(),
++				buffered,
++				clock: this.sync,
++				playing: this.sync.playing,
++			});
++			this.#attachRing(effect, ring);
++			effect.set(this.#out.root, root);
++			return;
++		}
++
+ 		const context = new AudioContext({
+ 			latencyHint: "interactive", // We don't use real-time because of the buffer.
+ 			sampleRate,
+@@ -475,62 +571,7 @@
+ 				clock: this.sync,
+ 				playing: this.sync.playing,
+ 			});
+-			effect.cleanup(() => ring.close());
+-			// An end read before the ring existed, such as a cold join during a mute, still declares
+-			// the silence.
+-			const end = this.#terminal.end;
+-			if (end !== undefined) this.#declare(end - this.#terminal.delay, ring);
+-			effect.set(this.#ring, ring);
+-
+-			// Mirror ring state (timestamp/stalled) onto our public signals, until the ring closes.
+-			effect.run((inner) => {
+-				const ts = Duration.micros(inner.get(ring.timestamp));
+-				this.#out.timestamp.set(ts);
+-				this.#trimDecodeBuffered(ts);
+-			});
+-			effect.cleanup(() => this.#out.timestamp.set(undefined));
+-			effect.run((inner) => {
+-				this.#out.stalled.set(inner.get(ring.stalled) && !inner.get(ring.silent));
+-			});
+-			effect.cleanup(() => this.#out.stalled.set(true));
+-			// Each ring counts from zero, so add only what this one counted to the cumulative stats.
+-			let counted = 0;
+-			effect.run((inner) => {
+-				const underruns = inner.get(ring.underruns);
+-				const added = underruns - counted;
+-				counted = underruns;
+-				if (added <= 0) return;
+-				const phase = this.#phase.peek();
+-				const key = phase.kind === "running" ? phase.key : undefined;
+-				this.#count(key, { underruns: added }, (stats) => ({ underruns: stats.underruns + added }));
+-			});
+-			let skipped = 0;
+-			effect.run((inner) => {
+-				const skips = inner.get(ring.skips);
+-				const added = skips - skipped;
+-				skipped = skips;
+-				if (added <= 0) return;
+-				this.#count(undefined, {}, (stats) => ({ skips: stats.skips + added }));
+-			});
+-			// Each ring's totals start at zero too, so carry each forward by its rise.
+-			let trimmed = Duration.ZERO;
+-			let accelerated = Duration.ZERO;
+-			effect.run((inner) => {
+-				const total = inner.get(ring.trimmed);
+-				const added = total.sub(trimmed);
+-				trimmed = total;
+-				if (added.gt(Duration.ZERO))
+-					this.#count(undefined, {}, (stats) => ({ trimmed: stats.trimmed.add(added) }));
+-			});
+-			effect.run((inner) => {
+-				const total = inner.get(ring.accelerated);
+-				const added = total.sub(accelerated);
+-				accelerated = total;
+-				if (added.gt(Duration.ZERO)) {
+-					this.#count(undefined, {}, (stats) => ({ accelerated: stats.accelerated.add(added) }));
+-				}
+-			});
+-
++			this.#attachRing(effect, ring);
+ 			effect.set(this.#out.root, worklet);
+ 		});
+ 	}
+@@ -541,7 +582,7 @@
+ 		// An idle graph stops the audio thread while it waits, so pages with many tiles pay nothing.
+ 		// The unlock below resumes it once the rendition returns.
+ 		if (context && effect.get(this.#idle)) {
+-			context.suspend().catch(() => {});
++			if (!this.#renderer) context.suspend().catch(() => {});
+ 			return;
+ 		}
+ 
+@@ -637,8 +678,11 @@
+ 		// Every handle to one identity shares `closed`, so it identifies the identity where the
+ 		// handle itself does not.
+ 		if (this.#stream !== undefined && this.#stream !== active.closed) {
+-			this.sync.reset();
+-			this.reset();
++			if (this.#renderer?.discontinuity) this.#renderer.discontinuity();
++			else {
++				this.sync.reset();
++				this.reset();
++			}
+ 		} else if (this.#stream !== undefined && phase.kind === "stopped") {
+ 			// The picture returns at the live edge. Re-join audio to that clock immediately,
+ 			// rather than stretching the retained ring's lag back over several seconds. A
+diff -ruN --label a/js/watch/src --label b/js/watch/src a/js/watch/src b/js/watch/src
+--- a/js/watch/src
++++ b/js/watch/src
+@@ -1,3 +1,4 @@
+ export * from "./decoder.ts";
+ export * from "./emitter.ts";
+ export * from "./source.ts";
++export * from "./mixer.ts";
+diff -ruN --label a/js/watch/src --label b/js/watch/src a/js/watch/src b/js/watch/src
+--- a/js/watch/src
++++ b/js/watch/src
+@@ -0,0 +1,144 @@
++/** A timestamp-indexed PCM reader owned by the audio worklet. */
++export interface MixInput {
++	readonly rate: number;
++	readonly channels: number;
++	readonly mediaTimestamp: number;
++	readonly revision: number;
++	availableAt(timestamp: number): number;
++	peekAt(output: Float32Array[], timestamp: number): number;
++	advance(timestamp: number, revision?: number): boolean;
++	read(output: Float32Array[]): number;
++}
++
++/** Mixes additive inputs at one media cursor (microseconds), with the full mix as an exclusive alternative. */
++export class MixBuffer {
++	readonly inputs = new Map<string, MixInput>();
++	#levels: Record<string, number> | undefined;
++	#desired: [string, number][] = [["main", 1]];
++	#activeInputs: [string, number][] = [["main", 1]];
++
++	/** Requested stem gains; undefined selects the complete main mix. */
++	set levels(value: Record<string, number> | undefined) {
++		this.#levels = value;
++		this.#desired = value ? Object.entries(value) : [["main", 1]];
++	}
++	get levels(): Record<string, number> | undefined {
++		return this.#levels;
++	}
++
++	mode: "main" | "loading" | "stems" = "main";
++	timestamp = 0;
++	#active: Record<string, number> | undefined;
++	#anchored = false;
++	#scratch = new Map<string, Float32Array[]>();
++
++	/** Read an aligned window without retiring samples staged by the time stretch. */
++	peek(output: Float32Array[], timestamp: number): number {
++		if (this.levels === undefined && this.#active === undefined) {
++			const main = this.inputs.get("main");
++			const count = main?.peekAt(output, timestamp) ?? 0;
++			this.mode = "main";
++			return count;
++		}
++		const desired = this.#desired;
++		const ready = this.#window(desired, output[0].length, output.length, timestamp);
++		if (ready !== undefined) {
++			this.#active = this.levels;
++			this.#activeInputs = desired;
++			this.mode = this.levels ? "stems" : "main";
++		} else {
++			this.mode = "loading";
++		}
++		const active = this.#activeInputs;
++		const target = this.#window(active, output[0].length, output.length, timestamp);
++		if (target === undefined) return 0;
++		const frames = output[0].length;
++		for (const [name, gain] of active) {
++			const input = this.inputs.get(name);
++			if (!input) {
++				if (gain === 0) continue;
++				return 0;
++			}
++			if (gain === 0 && input.availableAt(target) < frames) continue;
++			let scratch = this.#scratch.get(name);
++			if (!scratch || scratch.length !== input.channels || scratch[0].length !== frames) {
++				scratch = Array.from({ length: input.channels }, () => new Float32Array(frames));
++				this.#scratch.set(name, scratch);
++			}
++			if (input.peekAt(scratch, target) !== frames) {
++				for (const channel of output) channel.fill(0);
++				return 0;
++			}
++			for (let c = 0; c < output.length; c++) {
++				const source = scratch[Math.min(c, scratch.length - 1)];
++				for (let i = 0; i < frames; i++) output[c][i] += source[i] * gain;
++			}
++		}
++		return frames;
++	}
++
++	/** Retire only media the shared output playhead has passed. */
++	advance(timestamp: number, revisions: ReadonlyMap<string, { revision: number }>, used: ReadonlySet<string>): boolean {
++		if (!this.retire(timestamp, revisions, used)) return false;
++		this.timestamp = timestamp;
++		this.#anchored = true;
++		return true;
++	}
++
++	/** Discard an obsolete prefix without reporting audio that has not played. */
++	retire(timestamp: number, revisions: ReadonlyMap<string, { revision: number }>, used: ReadonlySet<string>): boolean {
++		let committed = true;
++		for (const [id, input] of this.inputs) {
++			if (!input.advance(timestamp, revisions.get(id)?.revision) && used.has(id)) committed = false;
++		}
++		return committed;
++	}
++
++	/** Inputs represented in the current audible mix, excluding muted gains. */
++	audible(id: string): boolean {
++		for (const [name, gain] of this.#activeInputs) {
++			if (name === id) return gain !== 0;
++		}
++		return false;
++	}
++
++	get head(): number {
++		let timestamp = this.#anchored ? this.timestamp : 0;
++		for (const [name, gain] of this.#activeInputs) {
++			if (gain === 0) continue;
++			const input = this.inputs.get(name);
++			if (input && input.availableAt(input.mediaTimestamp) > 0) {
++				timestamp = Math.max(timestamp, input.mediaTimestamp);
++			}
++		}
++		return timestamp;
++	}
++
++	/** Available aligned PCM in samples, excluding optional silent inputs. */
++	available(timestamp: number): number {
++		let available = Number.POSITIVE_INFINITY;
++		for (const [name, gain] of this.#activeInputs) {
++			if (gain === 0) continue;
++			available = Math.min(available, this.inputs.get(name)?.availableAt(timestamp) ?? 0);
++		}
++		return Number.isFinite(available) ? available : (this.inputs.get("main")?.availableAt(timestamp) ?? 0);
++	}
++
++	get effectiveLevels(): Record<string, number> | undefined {
++		return this.#active;
++	}
++
++	remove(name: string): void {
++		this.inputs.delete(name);
++		this.#scratch.delete(name);
++	}
++
++	#window(levels: [string, number][], frames: number, channels: number, timestamp: number): number | undefined {
++		for (const [name, gain] of levels) {
++			if (gain === 0) continue;
++			const input = this.inputs.get(name);
++			if (!input || input.channels > channels || input.availableAt(timestamp) < frames) return undefined;
++		}
++		return timestamp;
++	}
++}
+diff -ruN --label a/js/watch/src --label b/js/watch/src a/js/watch/src b/js/watch/src
+--- a/js/watch/src
++++ b/js/watch/src
+@@ -0,0 +1,108 @@
++import { MixBuffer } from "./mix-buffer.ts";
++import { Playout } from "./playout.ts";
++import type { Message, Reading, State } from "./render.ts";
++import { AudioRingBuffer } from "./ring-buffer.ts";
++
++/** The shared audio worklet that owns every selected input's playout cursor. */
++export class MixerRender extends AudioWorkletProcessor {
++	#mix = new MixBuffer();
++	#inputs = new Map<string, { port: MessagePort; epoch: number; generation: number }>();
++	#ticks = 0;
++	#stateFrames = 0;
++	#lastMode?: string;
++	#lastStalled?: boolean;
++	#lastLevels?: Record<string, number>;
++	#clock?: Reading & { playing?: boolean };
++	#playout?: Playout;
++
++	constructor() {
++		super();
++		this.port.onmessage = ({ data }) => {
++			if (data.type === "clock") this.#clock = data;
++			if (data.type === "mix") this.#mix.levels = data.levels;
++			if (data.type === "detach") {
++				if (this.#inputs.get(data.id)?.generation !== data.generation) return;
++				this.#inputs.get(data.id)?.port.close();
++				this.#inputs.delete(data.id);
++				this.#mix.remove(data.id);
++			}
++			if (data.type !== "attach") return;
++			const input = { port: data.port as MessagePort, epoch: 0, generation: data.generation as number };
++			this.#inputs.get(data.id)?.port.close();
++			this.#inputs.set(data.id, input);
++			input.port.onmessage = ({ data: message }: MessageEvent<Message>) => {
++				const ring = this.#mix.inputs.get(data.id);
++				if (message.type === "init") {
++					this.#mix.inputs.set(data.id, new AudioRingBuffer(message));
++					input.epoch = 0;
++				} else if (ring instanceof AudioRingBuffer) {
++					if (message.type === "data") ring.write(message.timestamp, message.data);
++					else if (message.type === "received") ring.received(message.end);
++					else if (message.type === "latency") ring.setLatency(message.latency, message);
++					else if (message.type === "end") ring.end(message.timestamp);
++					else if (message.type === "truncate") ring.truncate(message.timestamp);
++					else if (message.type === "reset") {
++						if (message.next) ring.next();
++						else ring.reset();
++						input.epoch = message.epoch;
++					} else if (message.type === "clock") {
++						ring.clock(
++							message.timestamp !== undefined ? message.timestamp + (currentTime - message.time) * 1_000_000 : undefined,
++						);
++					}
++				}
++			};
++		};
++	}
++
++	process(_inputs: Float32Array[][], outputs: Float32Array[][]): boolean {
++		const output = outputs[0];
++		const clock = this.#clock;
++		if (!this.#playout) this.#playout = new Playout(this.#mix, sampleRate, output.length);
++		const timestamp =
++			clock?.timestamp === undefined ? undefined : clock.timestamp + (currentTime - clock.time) * 1_000_000;
++		const read = clock?.playing === false ? 0 : this.#playout.read(output, timestamp);
++		if (++this.#ticks % 5 === 0) {
++			for (const [id, input] of this.#inputs) {
++				const ring = this.#mix.inputs.get(id);
++				if (!(ring instanceof AudioRingBuffer)) continue;
++				const state: State = {
++					type: "state",
++					timestamp: ring.timestamp,
++					time: currentTime + output[0].length / ring.rate,
++					stalled: ring.stalled || ring.length === 0,
++					anchored: ring.anchored,
++					underruns: ring.underruns,
++					skips: ring.skips,
++					trimmed: ring.trimmed,
++					accelerated: ring.accelerated,
++					silent: ring.silent,
++					epoch: input.epoch,
++				};
++				input.port.postMessage(state);
++			}
++		}
++		const stalled = clock?.playing !== false && read < output[0].length;
++		this.#stateFrames += output[0].length;
++		if (
++			this.#stateFrames >= sampleRate / 20 ||
++			this.#mix.mode !== this.#lastMode ||
++			stalled !== this.#lastStalled ||
++			this.#mix.effectiveLevels !== this.#lastLevels
++		) {
++			this.#stateFrames = 0;
++			this.#lastMode = this.#mix.mode;
++			this.#lastStalled = stalled;
++			this.#lastLevels = this.#mix.effectiveLevels;
++			this.port.postMessage({
++				type: "mix-state",
++				mode: this.#mix.mode,
++				levels: this.#mix.effectiveLevels,
++				timestamp: this.#playout.timestamp,
++				time: typeof currentTime === "number" ? currentTime + output[0].length / sampleRate : undefined,
++				stalled,
++			});
++		}
++		return true;
++	}
++}
+diff -ruN --label a/js/watch/src --label b/js/watch/src a/js/watch/src b/js/watch/src
+--- a/js/watch/src
++++ b/js/watch/src
+@@ -0,0 +1,369 @@
++import * as Browser from "@moq/browser";
++import { Duration } from "@moq/clock";
++import type * as Moq from "@moq/net";
++import { Effect, type Getter, getter, type Inputs, readonlys, Signal } from "@moq/signals";
++import { hosted } from "../assets.ts";
++import { Broadcast } from "../broadcast.ts";
++import type { Sync } from "../sync.ts";
++import { AudioBuffer } from "./buffer.ts";
++import { Decoder, type RenderTarget } from "./decoder.ts";
++import type { Clock } from "./render.ts";
++import RenderWorklet from "./render-worklet.ts?worklet";
++import { Source } from "./source.ts";
++
++/** A separately published additive audio group. */
++export type Stem = { alternateGroup: number; name: Moq.Path.Valid; label?: string };
++/** Per-group gain; undefined selects the complete main mix. */
++export type Mix = Record<number, number>;
++/** Download policy and requested additive mix. */
++export type MixerInput = {
++	enabled: Getter<boolean>;
++	priority: Getter<number>;
++	stems: Getter<Stem[] | undefined>;
++	mix: Getter<Mix | undefined>;
++};
++/** Constructor properties for synchronized audio mixing. */
++export type MixerProps = Inputs<MixerInput> & { source: Source; broadcast: Broadcast; sync: Sync };
++
++/** Owns one audio context and render cursor for the main mix and optional additive stems. */
++export class Mixer {
++	readonly in;
++	readonly main: Decoder;
++	readonly #out = {
++		mode: new Signal<"main" | "loading" | "stems">("main"),
++		reason: new Signal<"unavailable" | "unsupported" | "buffering" | undefined>(undefined),
++		timestamp: new Signal<Duration | undefined>(undefined),
++		stalled: new Signal(true),
++		stats: new Signal<{ bytes: number } | undefined>(undefined),
++		bitrate: new Signal(0),
++		levels: new Signal<Mix | undefined>(undefined),
++	};
++	readonly out = readonlys(this.#out);
++	#context = new Signal<AudioContext | undefined>(undefined);
++	#root = new Signal<AudioWorkletNode | undefined>(undefined);
++	#renderGeneration = new Signal(0);
++	#mainEnabled = new Signal(false);
++	#intent = new Signal<Mix | undefined>(undefined);
++	#children = new Signal<{ group: number; decoder: Decoder }[]>([]);
++	#signals = new Effect();
++	#generation = 0;
++	#retiredBytes = new Signal(0);
++
++	constructor(props: MixerProps) {
++		this.in = readonlys({
++			enabled: getter(props.enabled ?? true),
++			priority: getter(props.priority ?? 80),
++			stems: getter(props.stems),
++			mix: getter(props.mix),
++		});
++		this.main = new Decoder({
++			source: props.source,
++			sync: props.sync,
++			enabled: this.#mainEnabled,
++			priority: this.in.priority,
++			renderer: this.#slot("main"),
++		});
++		this.#signals.cleanup(() => this.main.close());
++		const graph = this.#signals.computed((effect) => {
++			const config = effect.get(props.source.out.config);
++			if (!config) return undefined;
++			return {
++				sampleRate: effect.get(this.main.out.sampleRate) ?? config.sampleRate,
++				channels: config.numberOfChannels,
++				name: effect.get(props.broadcast.in.name),
++				origin: effect.get(props.broadcast.in.origin),
++			};
++		});
++		this.#signals.run((effect) => {
++			const config = effect.get(graph);
++			if (!config) return;
++			const context = new AudioContext({ latencyHint: "interactive", sampleRate: config.sampleRate });
++			effect.set(this.#context, context);
++			effect.cleanup(() => context.close());
++		});
++		this.#signals.run((effect) => {
++			const context = effect.get(this.#context);
++			if (!context || !effect.get(this.in.enabled)) return;
++			Browser.Gesture.unlock(effect, context);
++		});
++		this.#signals.run((effect) => {
++			const context = effect.get(this.#context);
++			const config = effect.get(graph);
++			effect.get(this.#renderGeneration);
++			if (!context || !config) return;
++			effect.set(this.#out.mode, "main", "main");
++			effect.set(this.#out.stalled, true, true);
++			effect.set(this.#out.levels, undefined);
++			effect.set(this.#out.timestamp, undefined);
++			effect.spawn(async () => {
++				const loaded = await effect.race([
++					RenderWorklet(hosted.url).then(async (url) => {
++						await context.audioWorklet.addModule(url);
++						return true;
++					}),
++				]);
++				if (!loaded) return;
++				const node = new AudioWorkletNode(context, "mixer", {
++					channelCount: config.channels,
++					channelCountMode: "explicit",
++					outputChannelCount: [config.channels],
++				});
++				const rendered: { time: number; timestamp: number }[] = [];
++				let offset: number | undefined;
++				let reference: number | undefined;
++				effect.set(this.#root, node);
++				effect.cleanup(() => {
++					node.disconnect();
++					node.port.close();
++				});
++				effect.event(node.port, "message", (event: Event) => {
++					const state = (event as MessageEvent).data;
++					if (state.type !== "mix-state") return;
++					this.#out.mode.set(state.mode);
++					this.#out.stalled.set(state.stalled);
++					const heard = this.#sounding(context);
++					let timestamp = state.timestamp as number;
++					if (heard !== undefined && Number.isFinite(state.time)) {
++						rendered.push({ time: state.time, timestamp });
++						while (rendered.length > 1 && (rendered[1].time <= heard || rendered.length > 128))
++							rendered.shift();
++						const [at, next] = rendered;
++						const projected = at.timestamp + (heard - at.time) * 1_000_000;
++						timestamp = Math.max(0, Math.min(projected, next?.timestamp ?? at.timestamp));
++					} else rendered.length = 0;
++					const prev = this.#out.timestamp.peek()?.asMicros() ?? 0;
++					this.#out.timestamp.set(Duration.micros(Math.max(prev, timestamp)));
++					this.#out.levels.set(
++						state.levels
++							? Object.fromEntries(
++									Object.entries(state.levels as Record<string, number>).map(([name, gain]) => [
++										Number(name.slice(1)),
++										gain,
++									]),
++								)
++							: undefined,
++					);
++				});
++				node.port.start();
++				effect.run((inner) => {
++					inner.get(this.in.enabled);
++					inner.get(props.sync.out.reference);
++					inner.get(props.sync.out.delay);
++					const send = () => {
++						const playing = this.in.enabled.peek() && context.state === "running";
++						const position = playing ? props.sync.position() : undefined;
++						const heard = this.#sounding(context);
++						const nextReference = props.sync.out.reference.peek();
++						const message: Clock & { playing?: boolean } = { type: "clock", time: context.currentTime, playing };
++						if (position !== undefined && heard !== undefined) {
++							const moved =
++								reference === undefined || nextReference === undefined
++									? 0
++									: (reference - nextReference) * 1000;
++							const next = position * 1000 - heard * 1_000_000;
++							const previous = offset === undefined ? undefined : offset + moved;
++							offset =
++								previous !== undefined && Math.abs(next - previous) < 10_000
++									? Math.max(next, previous - 100)
++									: next;
++							message.timestamp = offset + context.currentTime * 1_000_000;
++						} else offset = undefined;
++						reference = nextReference;
++						node.port.postMessage(message);
++					};
++					send();
++					inner.event(context, "statechange", send);
++					if (inner.get(this.in.enabled)) inner.interval(send, Duration.millis(20));
++				});
++			});
++		});
++		let previousName: Moq.Path.Valid | undefined;
++		let previousOrigin: Moq.Origin.Reader | undefined;
++		let blocked: Mix | undefined;
++		this.#signals.run((effect) => {
++			const name = effect.get(props.broadcast.in.name);
++			const origin = effect.get(props.broadcast.in.origin);
++			const requested = effect.get(this.in.mix);
++			if (previousName !== undefined && (name !== previousName || origin !== previousOrigin)) blocked = requested;
++			previousName = name;
++			previousOrigin = origin;
++			this.#intent.set(requested === blocked ? undefined : requested);
++		});
++		const selected = this.#signals.computed((effect) => {
++			const intent = effect.get(this.#intent);
++			if (!intent) return undefined;
++			const stems = effect.get(this.in.stems) ?? [];
++			if (
++				stems.length < 1 ||
++				stems.length > 2 ||
++				Object.keys(intent).length !== stems.length ||
++				stems.some(
++					(stem) =>
++						!Number.isInteger(stem.alternateGroup) ||
++						stem.alternateGroup < 1 ||
++						stem.alternateGroup > 65535 ||
++						!Number.isFinite(intent[stem.alternateGroup]) ||
++						intent[stem.alternateGroup] < 0 ||
++						intent[stem.alternateGroup] > 1,
++				) ||
++				new Set(stems.map((stem) => stem.alternateGroup)).size !== stems.length
++			) {
++				return { reason: "unavailable" as const };
++			}
++			if (
++				effect.get(props.source.out.config)?.sampleRate !== 48000 ||
++				(effect.get(this.main.out.sampleRate) ?? 48000) !== 48000
++			) {
++				return { reason: "unsupported" as const };
++			}
++			return { stems: stems.map(({ alternateGroup, name }) => ({ alternateGroup, name })) };
++		});
++		let previousStems: { alternateGroup: number; name: Moq.Path.Valid }[] | undefined;
++		const downloadStems = this.#signals.computed((effect) => {
++			const current = effect.get(selected)?.stems;
++			const mode = effect.get(this.#out.mode);
++			if (
++				current &&
++				(!previousStems || mode === "main" || JSON.stringify(current) === JSON.stringify(previousStems))
++			)
++				previousStems = current;
++			if (current || mode !== "main") return previousStems;
++			return undefined;
++		});
++		this.#signals.run((effect) => {
++			const stems = effect.get(downloadStems);
++			if (!stems) return;
++			const children: { group: number; decoder: Decoder }[] = [];
++			for (const stem of stems) {
++				const broadcast = new Broadcast({
++					origin: props.broadcast.in.origin,
++					enabled: this.in.enabled,
++					follow: props.broadcast.in.follow,
++					name: stem.name,
++				});
++				const source = new Source({ broadcast });
++				const decoder = new Decoder({
++					source,
++					sync: props.sync,
++					enabled: this.in.enabled,
++					priority: this.in.priority,
++					renderer: this.#slot(`g${stem.alternateGroup}`),
++				});
++				children.push({ group: stem.alternateGroup, decoder });
++				effect.cleanup(() => {
++					this.#retiredBytes.update((bytes) => bytes + (decoder.out.stats.peek()?.bytes ?? 0));
++					decoder.close();
++					source.close();
++					broadcast.close();
++				});
++			}
++			effect.set(this.#children, children, []);
++		});
++		this.#signals.run((effect) => {
++			const enabled = effect.get(this.in.enabled);
++			const selection = effect.get(selected);
++			const selectedStems = selection?.stems;
++			const children = effect.get(this.#children);
++			const configured = effect.get(downloadStems);
++			const changingGroups = !!selectedStems && JSON.stringify(selectedStems) !== JSON.stringify(configured);
++			const channels = effect.get(graph)?.channels ?? 0;
++			const unsupported = children.some(({ group, decoder }) => {
++				if (!(this.#intent.peek()?.[group] ?? 0)) return false;
++				const rate = effect.get(decoder.out.sampleRate);
++				const config = effect.get(decoder.source.out.config);
++				return (
++					(rate !== undefined && rate !== 48000) ||
++					(config !== undefined && (config.sampleRate !== 48000 || config.numberOfChannels > channels)) ||
++					(effect.get(decoder.source.out.catalog) !== undefined &&
++						!effect.get(decoder.source.pending) &&
++						Object.keys(effect.get(decoder.source.out.available)).length === 0)
++				);
++			});
++			const intent = effect.get(this.#intent);
++			const node = effect.get(this.#root);
++			const mode = effect.get(this.#out.mode);
++			const stalled = effect.get(this.#out.stalled);
++			this.#mainEnabled.set(
++				enabled && (mode !== "stems" || !selectedStems || stalled || unsupported || changingGroups),
++			);
++			if (!node) return;
++			const levels =
++				selectedStems && intent && !unsupported && !changingGroups && !stalled
++					? Object.fromEntries(
++							selectedStems.map((stem) => [`g${stem.alternateGroup}`, intent[stem.alternateGroup]]),
++						)
++					: undefined;
++			node.port.postMessage({ type: "mix", levels });
++			this.#out.reason.set(
++				!intent
++					? mode === "loading"
++						? "buffering"
++						: undefined
++					: (selection?.reason ??
++							(unsupported ? "unsupported" : mode === "stems" && !stalled ? undefined : "buffering")),
++			);
++		});
++		this.#signals.run((effect) => {
++			const enabled = effect.get(this.in.enabled);
++			const decoders = [this.main, ...effect.get(this.#children).map((child) => child.decoder)];
++			let bitrate = 0;
++			let bytes = effect.get(this.#retiredBytes);
++			for (const decoder of decoders) {
++				bytes += effect.get(decoder.out.stats)?.bytes ?? 0;
++				if (enabled && effect.get(decoder.in.enabled))
++					bitrate += effect.get(decoder.source.out.config)?.bitrate ?? 0;
++			}
++			this.#out.bitrate.set(bitrate);
++			this.#out.stats.set({ bytes });
++		});
++	}
++
++	#sounding(context: AudioContext): number | undefined {
++		if (typeof context.getOutputTimestamp !== "function") {
++			const time = context.currentTime - (context.baseLatency || 0) - (context.outputLatency || 0);
++			return Number.isFinite(time) ? time : undefined;
++		}
++		const position = context.getOutputTimestamp();
++		if (!position.performanceTime || position.contextTime === undefined || !Number.isFinite(position.contextTime))
++			return undefined;
++		return position.contextTime + (performance.now() - position.performanceTime) / 1000;
++	}
++
++	#slot(id: string): RenderTarget {
++		return {
++			context: this.#context,
++			root: this.#root,
++			discontinuity: () => {
++				if (id !== "main" || this.#out.levels.peek() !== undefined) return;
++				this.main.sync.reset();
++				this.reset();
++			},
++			attach: ({ channels, rate, delay, buffered, clock, playing }) => {
++				const root = this.#root.peek();
++				if (!root) throw new Error("mixer renderer is not ready");
++				const channel = new MessageChannel();
++				const generation = ++this.#generation;
++				root.port.postMessage({ type: "attach", id, port: channel.port2, generation }, [channel.port2]);
++				const target = { context: root.context, port: channel.port1 } as unknown as AudioWorkletNode;
++				const buffer = new AudioBuffer(target, { channels, rate, delay, buffered, clock, playing });
++				const close = buffer.close.bind(buffer);
++				buffer.close = () => {
++					close();
++					channel.port1.close();
++					root.port.postMessage({ type: "detach", id, generation });
++				};
++				return buffer;
++			},
++		};
++	}
++
++	/** Replace all input rings together at a content boundary, keeping the context warm. */
++	reset(): void {
++		this.#renderGeneration.update((generation) => generation + 1);
++	}
++
++	/** Stop audio subscriptions and release the shared renderer. */
++	close(): void {
++		this.#signals.close();
++	}
++}
+diff -ruN --label a/js/watch/src --label b/js/watch/src a/js/watch/src b/js/watch/src
+--- a/js/watch/src
++++ b/js/watch/src
+@@ -0,0 +1,174 @@
++import type { MixBuffer, MixInput } from "./mix-buffer.ts";
++import { decide, HOLD, Stretch } from "./stretch.ts";
++
++/** Audio may recover within this window before a coordinated seek is required (microseconds). */
++export const STRETCH_BOUND_MICROS = 2_000_000;
++
++/** One time stretch after mixing, retaining source PCM until its media cursor has played. */
++export class Playout {
++	readonly #source: MixBuffer;
++	readonly #rate: number;
++	readonly #stretch: Stretch;
++	readonly #scratch: Float32Array[];
++	readonly #short = new Map<number, Float32Array[]>();
++	readonly #used = new Set<string>();
++	readonly #inputs = new Map<string, { input: MixInput; revision: number }>();
++	// End of prefetched PCM, accumulated in whole device frames.
++	#head?: number;
++	#levels?: Record<string, number>;
++	#changed = false;
++	#joined = false;
++	skips = 0;
++	accelerated = 0;
++
++	constructor(source: MixBuffer, rate: number, channels: number) {
++		this.#source = source;
++		this.#rate = rate;
++		this.#stretch = new Stretch(rate, channels);
++		this.#scratch = Array.from({ length: channels }, () => new Float32Array(128));
++	}
++
++	get #end(): number {
++		return this.#head === undefined ? this.#source.head : (this.#head / this.#rate) * 1_000_000;
++	}
++
++	get #cursor(): number {
++		return this.#end - (this.#stretch.ahead / this.#rate) * 1_000_000;
++	}
++
++	get timestamp(): number {
++		return this.#source.timestamp;
++	}
++
++	readonly #inspect = (input: MixInput, id: string): void => {
++		const previous = this.#inputs.get(id);
++		const revision = input.revision;
++		if (previous?.input === input && previous.revision === revision) return;
++		if (this.#used.has(id) || this.#source.audible(id)) this.#changed = true;
++		if (previous) {
++			previous.input = input;
++			previous.revision = revision;
++		} else this.#inputs.set(id, { input, revision });
++	};
++
++	#clear(): void {
++		this.#stretch.clear();
++		this.#used.clear();
++	}
++
++	readonly #remember = (_input: MixInput, id: string): void => {
++		if (this.#source.audible(id)) this.#used.add(id);
++	};
++
++	#refresh(): void {
++		const timestamp = this.#cursor;
++		const retained = this.#source.head;
++		const tolerance = Math.max(Math.abs(timestamp), Math.abs(retained)) * Number.EPSILON * 4;
++		this.#changed =
++			this.#inputs.size !== this.#source.inputs.size ||
++			this.#levels !== this.#source.levels ||
++			retained - timestamp > tolerance;
++		if (this.#inputs.size !== this.#source.inputs.size) this.#inputs.clear();
++		this.#source.inputs.forEach(this.#inspect);
++		if (this.#changed) {
++			this.#clear();
++			this.#head = Math.round((Math.max(timestamp, retained) / 1_000_000) * this.#rate);
++		}
++		this.#levels = this.#source.levels;
++	}
++
++	#view(frames: number): Float32Array[] {
++		if (frames === 128) return this.#scratch;
++		let view = this.#short.get(frames);
++		if (!view) {
++			view = this.#scratch.map((channel) => channel.subarray(0, frames));
++			this.#short.set(frames, view);
++		}
++		return view;
++	}
++
++	#peek(at: number): number {
++		for (const channel of this.#scratch) channel.fill(0);
++		const count = this.#source.peek(this.#scratch, at);
++		if (count > 0) {
++			this.#source.inputs.forEach(this.#remember);
++			return count;
++		}
++		const frames = Math.min(128, this.#source.available(at));
++		const partial = frames > 0 ? this.#source.peek(this.#view(frames), at) : 0;
++		if (partial > 0) this.#source.inputs.forEach(this.#remember);
++		return partial;
++	}
++
++	#fill(): void {
++		const stretch = this.#stretch;
++		while (stretch.queued < stretch.window && stretch.room() >= 128) {
++			const count = this.#peek(this.#end);
++			if (count === 0) break;
++			stretch.push(this.#scratch, 0, count);
++			this.#head = (this.#head ?? Math.round((this.#source.head / 1_000_000) * this.#rate)) + count;
++		}
++	}
++
++	read(output: Float32Array[], clock?: number): number {
++		this.#refresh();
++		this.#head ??= Math.round((this.#source.head / 1_000_000) * this.#rate);
++		const before = this.#cursor;
++		const accelerated = this.accelerated;
++		const skips = this.skips;
++		const stretch = this.#stretch;
++		const lag = clock === undefined ? 0 : ((clock - this.#cursor) * this.#rate) / 1_000_000;
++		const threshold = this.#joined ? (STRETCH_BOUND_MICROS * this.#rate) / 1_000_000 : stretch.hop;
++		if (clock !== undefined && lag > threshold) {
++			const count = this.#peek(clock);
++			if (count > 0) {
++				this.#clear();
++				this.#source.inputs.forEach(this.#remember);
++				stretch.push(this.#scratch, 0, count);
++				this.#head = Math.round((clock / 1_000_000) * this.#rate) + count;
++				if (this.#joined) this.skips++;
++			} else if (!this.#joined) {
++				if (this.#source.available(this.#source.head) > 0) {
++					this.#clear();
++					this.#source.retire(clock, this.#inputs, this.#used);
++					this.#head = Math.round((clock / 1_000_000) * this.#rate);
++				}
++				return 0;
++			}
++		} else if (lag < -threshold) return 0;
++
++		let done = 0;
++		while (done < output[0].length) {
++			this.#fill();
++			if (stretch.due) {
++				const decision =
++					clock === undefined
++						? HOLD
++						: decide(this.#rate, {
++								lag: ((clock - this.#cursor) * this.#rate) / 1_000_000 + done,
++								depth: stretch.ahead + this.#source.available(this.#end),
++								bound: (STRETCH_BOUND_MICROS * this.#rate) / 1_000_000,
++								read: output[0].length,
++							});
++				this.accelerated += (Math.max(0, stretch.next(decision)) / this.#rate) * 1000;
++			}
++			const count = stretch.read(output, done, output[0].length - done);
++			if (count === 0) break;
++			done += count;
++		}
++		if (done > 0) {
++			this.#changed = false;
++			this.#source.inputs.forEach(this.#inspect);
++			if (this.#changed || !this.#source.advance(this.#cursor, this.#inputs, this.#used)) {
++				this.#clear();
++				this.#head = Math.round((before / 1_000_000) * this.#rate);
++				this.accelerated = accelerated;
++				this.skips = skips;
++				for (const channel of output) channel.fill(0);
++				return 0;
++			}
++			this.#joined = true;
++		}
++		return done;
++	}
++}
+diff -ruN --label a/js/watch/src --label b/js/watch/src a/js/watch/src b/js/watch/src
+--- a/js/watch/src
++++ b/js/watch/src
+@@ -1,3 +1,4 @@
++import { MixerRender } from "./mixer-worklet.ts";
+ import { ComfortNoise } from "./comfort.ts";
+ import type { Message, Reading, State } from "./render.ts";
+ import { AudioRingBuffer } from "./ring-buffer.ts";
+@@ -143,3 +144,5 @@
+ }
+ 
+ registerProcessor("render", Render);
++
++registerProcessor("mixer", MixerRender);
+diff -ruN --label a/js/watch/src --label b/js/watch/src a/js/watch/src b/js/watch/src
+--- a/js/watch/src
++++ b/js/watch/src
+@@ -20,6 +20,7 @@
+ 	#buffer: Float32Array[];
+ 	#writeIndex = 0;
+ 	#readIndex = 0;
++	#revision = 0;
+ 
+ 	readonly rate: number;
+ 	readonly channels: number;
+@@ -169,6 +170,53 @@
+ 		return this.#buffer[0]?.length;
+ 	}
+ 
++	get revision(): number {
++		return this.#revision;
++	}
++
++	/** Raw read cursor in microseconds (used when MixBuffer/Playout owns the stretch). */
++	get mediaTimestamp(): number {
++		return (this.#readIndex / this.rate) * 1_000_000;
++	}
++
++	/** Consecutive decoded samples available at `timestamp` microseconds, or 0 while stalled/unanchored. */
++	availableAt(timestamp: number): number {
++		if (!this.#anchored || this.#stalled) return 0;
++		const start = Math.round((timestamp / 1_000_000) * this.rate);
++		if (start < this.#readIndex || start >= this.#writeIndex) return 0;
++		return this.#writeIndex - start;
++	}
++
++	/** Copy up to `output[0].length` samples starting at `timestamp` microseconds without advancing `#readIndex`. */
++	peekAt(output: Float32Array[], timestamp: number): number {
++		if (output.length !== this.channels) throw new Error("wrong number of channels");
++		const available = this.availableAt(timestamp);
++		const frames = Math.min(available, output[0].length);
++		if (frames <= 0) return 0;
++		const start = Math.round((timestamp / 1_000_000) * this.rate);
++		for (let channel = 0; channel < this.channels; channel++) {
++			const src = this.#buffer[channel];
++			const dst = output[channel];
++			for (let i = 0; i < frames; i++) {
++				dst[i] = src[(start + i) % src.length];
++			}
++		}
++		return frames;
++	}
++
++	/** Advance the retained read cursor to `timestamp` microseconds if revision matches. */
++	advance(timestamp: number, expectedRevision?: number): boolean {
++		if (expectedRevision !== undefined && expectedRevision !== this.#revision) return false;
++		if (!this.#anchored) return true;
++		const target = Math.min(this.#writeIndex, Math.round((timestamp / 1_000_000) * this.rate));
++		if (target > this.#readIndex) {
++			this.#readIndex = target;
++			this.#prune();
++		}
++		if (this.length <= 0) this.#stalled = true;
++		return true;
++	}
++
+ 	/**
+ 	 * Move the floor, which never exceeds the fixed capacity, and the bound when given. A moved target
+ 	 * moves the clock rather than the ring, which plays onto it like any other lag.
+@@ -427,6 +475,7 @@
+ 
+ 	// Flush all buffered samples and re-stall, ready to anchor the next utterance.
+ 	reset(): void {
++		this.#revision++;
+ 		this.#silent = false;
+ 		this.#readIndex = 0;
+ 		this.#writeIndex = 0;
+diff -ruN --label a/js/watch/src --label b/js/watch/src a/js/watch/src b/js/watch/src
+--- a/js/watch/src
++++ b/js/watch/src
+@@ -57,6 +57,10 @@
+ 	#preroll: Encoded[] = [];
+ 	// Where the pre-roll ends: output before it only primes the decoder.
+ 	#prerollEnd?: number;
++	#nextSample?: number;
++	#previousTimestamp?: number;
++	#previousFrames = 0;
++	#previousRate = 0;
+ 
+ 	/** How far decoded output lands before its frame timestamp: the Opus pre-skip, or zero. */
+ 	get delay(): number {
+@@ -219,6 +223,17 @@
+ 
+ 		const delay = Math.round((delayFrames * 1_000_000) / sample.sampleRate);
+ 		let timestamp = Math.max(epoch, sample.timestamp - delay);
++		const next = this.#nextSample;
++		// Only repair millisecond-quantized timestamps after fractional-duration packets.
++		const rounded =
++			next !== undefined &&
++			this.#previousRate === sample.sampleRate &&
++			this.#previousTimestamp !== undefined &&
++			this.#previousTimestamp % 1000 === 0 &&
++			sample.timestamp % 1000 === 0 &&
++			(this.#previousFrames * 1000) % sample.sampleRate !== 0 &&
++			Math.abs(timestamp - next) < 1000;
++		if (rounded) timestamp = Math.round(next);
+ 		let frames = sample.numberOfFrames - frameOffset;
+ 		if (this.#before !== undefined && timestamp < this.#before) {
+ 			const trim = Math.min(frames, Math.ceil(((this.#before - timestamp) * sample.sampleRate) / 1_000_000));
+@@ -236,11 +251,21 @@
+ 			}
+ 		}
+ 
++		if (frames > 0) {
++			this.#nextSample = (rounded ? next : timestamp) + (frames * 1_000_000) / sample.sampleRate;
++			this.#previousTimestamp = sample.timestamp;
++			this.#previousFrames = frames;
++			this.#previousRate = sample.sampleRate;
++		}
+ 		return { timestamp, frameOffset, frames };
+ 	}
+ 
+ 	#resetEpoch(): void {
+ 		this.#epoch = undefined;
+ 		this.#preSkipRemaining = undefined;
++		this.#nextSample = undefined;
++		this.#previousTimestamp = undefined;
++		this.#previousFrames = 0;
++		this.#previousRate = 0;
+ 	}
+ }
+diff -ruN --label a/js/watch/src --label b/js/watch/src a/js/watch/src b/js/watch/src
+--- a/js/watch/src
++++ b/js/watch/src
+@@ -61,6 +61,10 @@
+ 		 * `-128..=127` with higher sent first.
+ 		 */
+ 		priority: Getter<number>;
++		/** Separately published additive audio stems for live client mixing. */
++		stems: Getter<Audio.Stem[] | undefined>;
++		/** Requested per-stem gains, or undefined for the main mix. */
++		mix: Getter<Audio.Mix | undefined>;
+ 	};
+ 	/**
+ 	 * The claim this player holds on its connection's receive estimate while it downloads. Video
+@@ -109,6 +113,8 @@
+ 	readonly video: Video.Decoder;
+ 	/** Audio decoder; `audio.source` selects its rendition. */
+ 	readonly audio: Audio.Decoder;
++	/** Shared multi-stem audio mixer when stems or mix controls are configured. */
++	readonly mixer?: Audio.Mixer;
+ 	/** Canvas video output. */
+ 	readonly renderer: Video.Renderer;
+ 	/** Speaker audio output. */
+@@ -147,6 +153,8 @@
+ 				volume: getter(props.audio?.volume ?? 0.5),
+ 				muted: getter(props.audio?.muted ?? false),
+ 				priority: getter(props.audio?.priority ?? Catalog.PRIORITY.audio),
++				stems: getter<Audio.Stem[] | undefined>(props.audio?.stems),
++				mix: getter<Audio.Mix | undefined>(props.audio?.mix),
+ 			},
+ 			viewer: {
+ 				viewers: getter(props.viewer?.viewers),
+@@ -187,15 +195,29 @@
+ 			enabled: this.#videoEnabled,
+ 			priority: this.in.video.priority,
+ 		});
+-		this.audio = new Audio.Decoder({
+-			source: audioSource,
+-			sync: this.sync,
+-			enabled: this.#audioEnabled,
+-			priority: this.in.audio.priority,
+-		});
++		if (props.audio?.stems || props.audio?.mix) {
++			this.mixer = new Audio.Mixer({
++				source: audioSource,
++				broadcast: this.broadcast,
++				sync: this.sync,
++				enabled: this.#audioEnabled,
++				priority: this.in.audio.priority,
++				stems: this.in.audio.stems,
++				mix: this.in.audio.mix,
++			});
++			this.audio = this.mixer.main;
++		} else {
++			this.audio = new Audio.Decoder({
++				source: audioSource,
++				sync: this.sync,
++				enabled: this.#audioEnabled,
++				priority: this.in.audio.priority,
++			});
++		}
+ 		this.#signals.cleanup(() => {
+ 			this.video.close();
+-			this.audio.close();
++			if (this.mixer) this.mixer.close();
++			else this.audio.close();
+ 		});
+ 
+ 		this.emitter = new Audio.Emitter({
+diff -ruN --label a/js/watch/src --label b/js/watch/src a/js/watch/src b/js/watch/src
+--- a/js/watch/src
++++ b/js/watch/src
+@@ -78,7 +78,7 @@
+ 	 * moving later only after a lasting step in path delay (see doc/concept/audio-jitter.md).
+ 	 * Each track holds its own part of it; see `Track.reset()`.
+ 	 *
+-	 * @internal Read by the audio buffer.
++	 * Read by the audio buffer.
+ 	 */
+ 	reference: Getter<number | undefined>;
+ 
+@@ -103,11 +103,10 @@
+  * What a track holds from the opening of its timeline, and how long its output takes to sound the
+  * opening once released, which counts toward the delay and holds the opening's turn back as long.
+  * `complete` once the publisher finished the track, so nothing extends it and it is ready however short.
+- * @internal
+  */
+ export type Span = { start: Duration; end: Duration; lead?: Duration; complete?: boolean };
+ 
+-/** What a track holds in the shared clock. @internal */
++/** What a track holds in the shared clock. */
+ export type TrackProps = {
+ 	/** The track's "auto" playout target, unset until it has one. */
+ 	target: Getter<Duration | undefined>;
+@@ -412,7 +411,6 @@
+ /**
+  * One track's hold on the shared clock: its playout target and startup span, its arrivals, and the
+  * waits that pace its frames. Close it when the track goes away.
+- * @internal
+  */
+ export class Track {
+ 	readonly #clock: Clock;
+@@ -490,7 +488,6 @@
+ 
+ 	/**
+ 	 * Open a track's hold on the clock: its playout target, startup span, arrivals, and paced frames.
+-	 * @internal
+ 	 */
+ 	track(props: TrackProps): Track {
+ 		return new Track(this.#clock, props);
+diff -ruN --label a/js/watch/src --label b/js/watch/src a/js/watch/src b/js/watch/src
+--- a/js/watch/src
++++ b/js/watch/src
+@@ -801,6 +801,24 @@
+ 		});
+ 	}
+ 
++	// Leave coded work in the bounded consumer until the codec can accept more.
++	async #waitForDecoder(effect: Effect, decoder: VideoDecoder): Promise<boolean> {
++		while (decoder.decodeQueueSize > 0) {
++			if (effect.abort.aborted || decoder.state !== "configured") return false;
++			const dequeued = new Promise<boolean>((resolve) => {
++				const ready = () => resolve(true);
++				effect.event(decoder, "dequeue", ready, { once: true });
++				// A codec can accept work between the first check and listener registration.
++				if (decoder.decodeQueueSize === 0 || decoder.state !== "configured") {
++					decoder.removeEventListener("dequeue", ready);
++					resolve(true);
++				}
++			});
++			if (!(await effect.race([dequeued]))) return false;
++		}
++		return !effect.abort.aborted && decoder.state === "configured";
++	}
++
+ 	async #runLegacy(effect: Effect, sub: Moq.Track.Subscriber, decoder: VideoDecoder): Promise<void> {
+ 		if (!(await this.#accept(effect))) return;
+ 		const format =
+@@ -832,8 +850,10 @@
+ 
+ 		this.#spawn(effect, async () => {
+ 			for (;;) {
++				if (decoder.decodeQueueSize > 0 && !(await this.#waitForDecoder(effect, decoder))) break;
++				if (effect.abort.aborted || decoder.state !== "configured") break;
+ 				const next = await nextMedia(consumer, effect.abort);
+-				if (!next) break;
++				if (!next || effect.abort.aborted || decoder.state !== "configured") break;
+ 				if (next.kind === "finish") {
+ 					await this.#onFinish(effect, decoder, latest);
+ 					break;
+@@ -910,8 +930,10 @@
+ 
+ 		this.#spawn(effect, async () => {
+ 			for (;;) {
++				if (decoder.decodeQueueSize > 0 && !(await this.#waitForDecoder(effect, decoder))) break;
++				if (effect.abort.aborted || decoder.state !== "configured") break;
+ 				const next = await nextMedia(consumer, effect.abort);
+-				if (!next) break;
++				if (!next || effect.abort.aborted || decoder.state !== "configured") break;
+ 				if (next.kind === "finish") {
+ 					await this.#onFinish(effect, decoder, latest);
+ 					break;
+@@ -942,7 +964,6 @@
+ 
+ 				previous = frame.timestamp;
+ 
+-				if (decoder.state === "closed") break;
+ 				latest = next.group;
+ 				this.#resetAtKeyframe(decoder, frame);
+ 				this.#submit(decoder, frame);
+diff -ruN --label a/js/watch/src --label b/js/watch/src a/js/watch/src b/js/watch/src
+--- a/js/watch/src
++++ b/js/watch/src
+@@ -362,7 +362,7 @@
+ 		if (target?.width != null || target?.height != null) {
+ 			filters.push(byDimensions(target.width, target.height, rotation));
+ 		}
+-		if (target?.bitrate != null) {
++		if (target?.bitrate != null && entries.some(([, config]) => config.bitrate != null)) {
+ 			filters.push(byBitrate(target.bitrate));
+ 		}
+ 
+@@ -371,20 +371,13 @@
+ 			return Catalog.Video.ranked(renditions)[0][0];
+ 		}
+ 
+-		// Run each filter to get ranked preference lists.
+-		const rankings = filters.map((f) => f(entries));
+-
+-		// Select the first rendition (in the first ranking's order) present in all rankings.
+-		const sets = rankings.map((r) => new Set(r));
+-
+-		for (const name of rankings[0]) {
+-			if (sets.every((s) => s.has(name))) {
+-				return name;
+-			}
+-		}
++		// A rendition's cost determines affordability, not its quality across codecs.
++		const sets = filters.map((filter) => new Set(filter(entries)));
++		const matches = entries.filter(([name]) => sets.every((set) => set.has(name)));
++		if (matches.length > 0) return Catalog.Video.ranked(Object.fromEntries(matches))[0][0];
+ 
+ 		console.warn("conflicting rendition filters, using the first ranking's preferred rendition");
+-		return rankings[0][0];
++		return filters[0](entries)[0];
+ 	}
+ 
+ 	/** Stop and release everything this holds. */

@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	official "moq.dev/moq"
+	moqmedia "moq.dev/moq/media"
 	"stream.place/streamplace/pkg/bus"
 	"stream.place/streamplace/pkg/config"
 	"stream.place/streamplace/pkg/media"
@@ -43,7 +44,7 @@ func TestMoqReplicationNegotiatesFullSource(t *testing.T) {
 			ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 			defer cancel()
 			origin := official.NewOriginProducer()
-			requests, err := origin.Dynamic("", official.Route{})
+			requests, err := origin.Claim("", official.RouteOptions{})
 			require.NoError(t, err)
 			defer requests.Cancel()
 			full, err := official.NewBroadcastProducer()
@@ -64,7 +65,7 @@ func TestMoqReplicationNegotiatesFullSource(t *testing.T) {
 			}
 			paths := make(chan string, 4)
 			go func() {
-				for req, err := range requests.Requests(ctx) {
+				for req, err := range requests.All(ctx) {
 					if err != nil {
 						return
 					}
@@ -77,11 +78,17 @@ func TestMoqReplicationNegotiatesFullSource(t *testing.T) {
 					case "source/" + streamer:
 						if tc.code != 0 {
 							_ = req.Reject(tc.code)
+						} else if c, err := full.Consume(); err == nil {
+							_ = req.Serve(c)
 						} else {
-							_ = req.Accept(full)
+							_ = req.Reject(500)
 						}
 					case streamer:
-						_ = req.Accept(legacy)
+						if c, err := legacy.Consume(); err == nil {
+							_ = req.Serve(c)
+						} else {
+							_ = req.Reject(500)
+						}
 					default:
 						_ = req.Reject(404)
 					}
@@ -99,7 +106,7 @@ func TestMoqReplicationNegotiatesFullSource(t *testing.T) {
 				require.ErrorIs(t, err, context.DeadlineExceeded)
 			} else if tc.wantError {
 				require.Error(t, err)
-				protocol, ok := official.ProtocolError(err)
+				protocol, ok := official.ProtocolErrorOf(err)
 				require.True(t, ok)
 				require.Equal(t, uint32(tc.code)+64, protocol.Code)
 			} else {
@@ -183,14 +190,14 @@ func TestMoqSourceRoutesPreserveFullLadder(t *testing.T) {
 	}
 	r := &WebsocketReplicator{bus: b, cli: &config.CLI{}}
 	origin := official.NewOriginProducer()
-	requests, err := origin.Dynamic("", official.Route{})
+	requests, err := origin.Claim("", official.RouteOptions{})
 	require.NoError(t, err)
 	requested := make(chan struct{})
 	go func() {
 		defer close(requested)
 		var wg sync.WaitGroup
 		defer wg.Wait()
-		for req, err := range requests.Requests(ctx) {
+		for req, err := range requests.All(ctx) {
 			if err != nil {
 				return
 			}
@@ -212,7 +219,7 @@ func TestMoqSourceRoutesPreserveFullLadder(t *testing.T) {
 	} {
 		broadcast, err := requestMoqBroadcast(ctx, client, tc.path)
 		require.NoError(t, err)
-		catalog, err := broadcast.Catalog(ctx)
+		catalog, err := moqmedia.CatalogSnapshot(ctx, broadcast)
 		require.NoError(t, err)
 		require.Len(t, catalog.Video, tc.videoCount, tc.path)
 		received := make(chan []byte, 1)
@@ -243,7 +250,7 @@ func TestMoqSourceRoutesPreserveFullLadder(t *testing.T) {
 	}
 	playback, err := requestMoqBroadcast(ctx, client, "playback/"+streamer)
 	require.NoError(t, err)
-	catalog, err := playback.Catalog(ctx)
+	catalog, err := moqmedia.CatalogSnapshot(ctx, playback)
 	require.NoError(t, err)
 	require.Len(t, catalog.Video, 2, "browser playback keeps the source ladder")
 	b.EndSession(ctx, streamer, moqSourceChannel)
@@ -285,14 +292,14 @@ func TestMoqLegacyRejectsAV1OnlySource(t *testing.T) {
 	}
 	r := &WebsocketReplicator{bus: b, cli: &config.CLI{}}
 	origin := official.NewOriginProducer()
-	requests, err := origin.Dynamic("", official.Route{})
+	requests, err := origin.Claim("", official.RouteOptions{})
 	require.NoError(t, err)
 	served := make(chan struct{})
 	go func() {
 		defer close(served)
 		var wg sync.WaitGroup
 		defer wg.Wait()
-		for req, err := range requests.Requests(ctx) {
+		for req, err := range requests.All(ctx) {
 			if err != nil {
 				return
 			}
@@ -306,11 +313,11 @@ func TestMoqLegacyRejectsAV1OnlySource(t *testing.T) {
 	defer stop()
 	legacy, err := requestMoqBroadcast(legacyCtx, client, streamer)
 	if err == nil {
-		_, err = legacy.Catalog(legacyCtx)
+		_, err = moqmedia.CatalogSnapshot(legacyCtx, legacy)
 	}
 	require.Error(t, err)
 	require.NotErrorIs(t, err, context.DeadlineExceeded, "an incompatible source must fail explicitly instead of stranding the peer")
-	protocol, ok := official.ProtocolError(err)
+	protocol, ok := official.ProtocolErrorOf(err)
 	require.True(t, ok, "%v", err)
 	require.Equal(t, official.ErrorScopeStream, protocol.Scope)
 	require.Equal(t, official.ProtocolKindApp, protocol.Kind)
@@ -319,7 +326,7 @@ func TestMoqLegacyRejectsAV1OnlySource(t *testing.T) {
 	for _, path := range []string{"source/" + streamer, "playback/" + streamer} {
 		broadcast, err := requestMoqBroadcast(ctx, client, path)
 		require.NoError(t, err)
-		catalog, err := broadcast.Catalog(ctx)
+		catalog, err := moqmedia.CatalogSnapshot(ctx, broadcast)
 		require.NoError(t, err)
 		require.Len(t, catalog.Video, 1, path)
 		if path == "playback/"+streamer {
@@ -393,13 +400,13 @@ func TestMoqLegacySourceDoesNotSwitchVideoAfterPartialEOF(t *testing.T) {
 		})
 	}
 	require.NoError(t, publish(first, 0))
-	catalog, err := consumer.Catalog(ctx)
+	catalog, err := moqmedia.CatalogSnapshot(ctx, consumer)
 	require.NoError(t, err)
 	require.Contains(t, catalog.Video, "video1")
 	require.Len(t, catalog.Video, 2, "the second AVC remains available as an addendum")
 	err = publish(tail, 1)
 	require.Error(t, err, "a finished selected source cannot silently replace the legacy peer's video")
-	catalog, err = consumer.Catalog(ctx)
+	catalog, err = moqmedia.CatalogSnapshot(ctx, consumer)
 	require.NoError(t, err)
 	require.Contains(t, catalog.Video, "video1")
 	require.Len(t, catalog.Video, 2, "a legacy session never switches its fixed source track")
@@ -413,7 +420,11 @@ func newMoqTestClient(t *testing.T, ctx context.Context, origin *official.Origin
 	tlsFiles, err := moq.ManagedTLSFiles(t.TempDir(), cert.Certificate)
 	require.NoError(t, err)
 	require.NoError(t, tlsFiles.Sync())
-	server, err := official.Listen(ctx, "127.0.0.1:0", official.WithTLSCert(tlsFiles.CertPath), official.WithTLSKey(tlsFiles.KeyPath), official.WithServerPublishOrigin(origin))
+	server, err := official.Listen(ctx, official.ServerConfig{
+		Bind:    "127.0.0.1:0",
+		TLS:     official.ServerTLS{Cert: []string{tlsFiles.CertPath}, Key: []string{tlsFiles.KeyPath}},
+		Publish: origin,
+	})
 	require.NoError(t, err)
 	served := make(chan error, 1)
 	go func() { served <- server.Serve(ctx) }()

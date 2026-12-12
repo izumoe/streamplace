@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	official "moq.dev/moq"
+	moqmedia "moq.dev/moq/media"
 	"stream.place/streamplace/pkg/bus"
 	"stream.place/streamplace/pkg/crypto/signers"
 	"stream.place/streamplace/pkg/media"
@@ -89,7 +90,7 @@ func TestMoqDeliversAudioContinuationBeforeVideoEnds(t *testing.T) {
 			case <-ctx.Done():
 				t.Fatal("audio continuation waited for a future video group")
 			}
-			catalog, err := consumer.Catalog(ctx)
+			catalog, err := moqmedia.CatalogSnapshot(ctx, consumer)
 			require.NoError(t, err)
 			sources, renditions := moqTrackSets(catalog)
 			require.Equal(t, []string{"video1", wireName}, sources, "audio continuations cannot become audio-only source batches on older peers")
@@ -210,7 +211,7 @@ func TestMoqLegacyOmitsAudioContinuation(t *testing.T) {
 	publish(parts["audio2"], true)
 	publish(source, false)
 	receive()
-	catalog, err := peer.Catalog(ctx)
+	catalog, err := moqmedia.CatalogSnapshot(ctx, peer)
 	require.NoError(t, err)
 	require.Len(t, catalog.Audio, 1, "legacy peers must not receive a node-signed continuation track")
 	require.Contains(t, catalog.Audio, "audio2", "an original Opus source remains available")
@@ -235,7 +236,7 @@ func TestMoqAudioAliasesDoNotCollideWithExistingSourceNames(t *testing.T) {
 	require.NoError(t, tracks.publish(ctx, producer, source, false, func(track *official.CMAFProducer) (*official.CMAFGroupProducer, error) { return track.CreateGroup(0) }))
 	consumer, err := producer.Consume()
 	require.NoError(t, err)
-	catalog, err := consumer.Catalog(ctx)
+	catalog, err := moqmedia.CatalogSnapshot(ctx, consumer)
 	require.NoError(t, err)
 	require.Contains(t, catalog.Audio, "audio2")
 	require.Contains(t, catalog.Audio, "audio65538", "a foreign mixed namespace must retain both independent tracks")

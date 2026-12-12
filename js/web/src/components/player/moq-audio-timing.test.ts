@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { Clock } from "@moq/watch";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
@@ -19,13 +20,16 @@ type Terminal = {
     frames: number;
   };
   clear(preSkip?: number): void;
-  update(next: {
-    discontinuity: number;
-    group: number;
-    frame?: { timestamp: number };
-    end?: number;
-  }): boolean;
+  update(
+    read:
+      | { kind: "frame"; group: bigint; frame: { timestamp: Clock.Duration } }
+      | { kind: "gap" }
+      | { kind: "end"; group: bigint; end: Clock.Duration },
+    track: { isSkipped(start: bigint, end: bigint): boolean },
+  ): boolean;
 };
+
+const track = { isSkipped: () => false };
 
 // Exercise the actual pinned SDK bundle, including the temporary package patch.
 const entry = createRequire(import.meta.url).resolve("@moq/watch");
@@ -110,7 +114,10 @@ describe("MoQ decoded audio timing", () => {
     const terminal = new AudioTerminal();
     terminal.span(sample(0));
     terminal.span(sample(21_000));
-    terminal.update({ discontinuity: 0, group: 1, end: 60_000 });
+    terminal.update(
+      { kind: "end", group: 1n, end: Clock.Duration.micros(60_000) },
+      track,
+    );
     expect(terminal.span(sample(43_000))).toEqual({
       timestamp: 42_667,
       frameOffset: 0,
@@ -122,11 +129,7 @@ describe("MoQ decoded audio timing", () => {
     const terminal = new AudioTerminal();
     terminal.span(sample(0));
     terminal.span(sample(21_000));
-    terminal.update({
-      discontinuity: 1,
-      group: 1,
-      frame: { timestamp: 43_000 },
-    });
+    terminal.update({ kind: "gap" }, track);
     expect(terminal.span(sample(43_000)).timestamp).toBe(43_000);
     expect(terminal.span(sample(66_000, 44_100)).timestamp).toBe(66_000);
   });

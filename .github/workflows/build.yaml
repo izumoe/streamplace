@@ -490,10 +490,6 @@ jobs:
             runs-on: macos-26
             cmd: make ios
             xcode-version: "26.3"
-          - name: darwin-amd64
-            runs-on: macos-15-intel
-            cmd: make
-            xcode-version: "16.4"
     env:
       BUILD_CACHE_DIR: ${{ github.workspace }}/.build/ci-cache
       CACHE_PATHS: |

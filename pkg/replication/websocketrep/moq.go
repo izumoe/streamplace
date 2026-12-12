@@ -19,6 +19,7 @@ import (
 
 	"golang.org/x/sync/errgroup"
 	official "moq.dev/moq"
+	moqmedia "moq.dev/moq/media"
 	"stream.place/streamplace/pkg/log"
 	"stream.place/streamplace/pkg/media"
 	"stream.place/streamplace/pkg/moq"
@@ -36,14 +37,14 @@ const moqFullSourcePrefix = "source/"
 // Subscriber priorities: under contention the source tracks, which carry
 // the audio, go before the renditions.
 const (
-	moqSourcePriority    = uint8(200)
-	moqRenditionPriority = uint8(150)
+	moqSourcePriority    = int8(50)
+	moqRenditionPriority = int8(20)
 )
 
-// moqMaxAgeUs is how long a group that is no longer the newest stays
+// moqMaxDelay is how long a group that is no longer the newest stays
 // deliverable to a subscriber: one that falls behind by more skips ahead
 // rather than validating stale segments.
-const moqMaxAgeUs = uint64(10 * time.Second / time.Microsecond)
+const moqMaxDelay = 10 * time.Second
 
 // moqLivenessInterval is how often a served broadcast checks that its
 // stream is still live on the bus.
@@ -57,7 +58,7 @@ var moqTLSRetry = 5 * time.Second
 // and an outbound relay. Neither path re-encodes or re-signs media.
 func (r *WebsocketReplicator) serveMoQ(ctx context.Context) error {
 	origin := official.NewOriginProducer()
-	requests, err := origin.Dynamic("", official.Route{})
+	requests, err := origin.Claim("", official.RouteOptions{})
 	if err != nil {
 		return err
 	}
@@ -75,7 +76,7 @@ func (r *WebsocketReplicator) serveMoQ(ctx context.Context) error {
 	g.Go(func() error {
 		var wg sync.WaitGroup
 		defer wg.Wait()
-		for req, err := range requests.Requests(gctx) {
+		for req, err := range requests.All(gctx) {
 			if err != nil {
 				return err
 			}
@@ -112,9 +113,11 @@ func (r *WebsocketReplicator) listenMoQ(ctx context.Context, origin *official.Or
 	if host, port, err := net.SplitHostPort(bind); err == nil && host == "" {
 		bind = net.JoinHostPort("::", port)
 	}
-	srv, err := official.Listen(ctx, bind,
-		official.WithTLSCert(r.MoqTLS.CertPath), official.WithTLSKey(r.MoqTLS.KeyPath),
-		official.WithServerPublishOrigin(origin))
+	srv, err := official.Listen(ctx, official.ServerConfig{
+		Bind:    bind,
+		TLS:     official.ServerTLS{Cert: []string{r.MoqTLS.CertPath}, Key: []string{r.MoqTLS.KeyPath}},
+		Publish: origin,
+	})
 	if err != nil {
 		return fmt.Errorf("listening for moq: %w", err)
 	}
@@ -134,11 +137,11 @@ func (r *WebsocketReplicator) listenMoQ(ctx context.Context, origin *official.Or
 func (r *WebsocketReplicator) publishMoQRelay(ctx context.Context, origin *official.OriginProducer) error {
 	delay := pullBackoffMin
 	for {
-		client, err := r.dialMoq(ctx, r.cli.MoqRelayURL,
-			official.WithPublishOrigin(origin),
-			official.WithReconnect(true),
-			official.WithBackoff(official.Backoff{Timeout: official.RetryForever}),
-		)
+		client, err := r.dialMoq(ctx, r.cli.MoqRelayURL, func(cfg *official.ClientConfig) {
+			cfg.Publish = origin
+			cfg.Once = false
+			cfg.Backoff = official.Backoff{}
+		})
 		if err == nil {
 			log.Log(ctx, "moq relay connected")
 			delay = pullBackoffMin
@@ -205,7 +208,11 @@ func (r *WebsocketReplicator) serveBroadcast(ctx context.Context, origin *offici
 	}()
 	accepted := false
 	r.serveTracks(ctx, streamer, sourceChannel, broadcast, origin, h264Only, func() error {
-		if err := req.Accept(broadcast); err != nil {
+		consumer, err := broadcast.Consume()
+		if err != nil {
+			return err
+		}
+		if err := req.Serve(consumer); err != nil {
 			return err
 		}
 		accepted = true
@@ -290,7 +297,12 @@ func (r *WebsocketReplicator) serveTracks(ctx context.Context, streamer, sourceC
 				}
 				if stems != nil {
 					stems.batch = batchDuration
-				} else if err := broadcast.SetCatalogSection("streamplace", fmt.Sprintf(`{"batchDurationMs":%d}`, milliseconds)); err != nil {
+				} else if cat, err := moqmedia.NewCatalogProducer(broadcast); err != nil {
+					log.Warn(ctx, "moq: could not publish playback timing", "streamer", streamer, "error", err)
+					return
+				} else if err := cat.SetSection("streamplace", struct {
+					BatchDurationMS int64 `json:"batchDurationMs"`
+				}{BatchDurationMS: int64(milliseconds)}); err != nil {
 					log.Warn(ctx, "moq: could not publish playback timing", "streamer", streamer, "error", err)
 					return
 				}
@@ -699,31 +711,37 @@ func cmafFragments(track []byte) (fragments [][]byte, catalog []byte, err error)
 
 // dialMoq opens a session to a moqt:// URL, pinning the certificate its
 // certhash parameter names when it has one.
-func (r *WebsocketReplicator) dialMoq(ctx context.Context, rawURL string, options ...official.ClientOption) (*official.Client, error) {
+func (r *WebsocketReplicator) dialMoq(ctx context.Context, rawURL string, options ...func(*official.ClientConfig)) (*official.Client, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil {
 		return nil, fmt.Errorf("could not parse moq URL: %w", err)
 	}
-	opts := []official.ClientOption{
-		official.WithPublishOrigin(official.NewOriginProducer()),
-		official.WithSubscribeOrigin(official.NewOriginProducer()),
+	wsEnabled := false
+	cfg := official.ClientConfig{
+		Publish: official.NewOriginProducer(),
+		Consume: official.NewOriginProducer(),
 		// The pull and push loops own reconnects, so each attempt
 		// rediscovers the URL and its certificate hash.
-		official.WithReconnect(false),
-		official.WithWebSocketEnabled(false),
+		Once:      true,
+		WebSocket: official.WebSocketConfig{Enabled: &wsEnabled},
 	}
 	if q := u.Query(); q.Has(moq.CertHashParam) {
 		pin := q.Get(moq.CertHashParam)
 		if decoded, err := hex.DecodeString(pin); err != nil || len(decoded) != 32 {
 			return nil, fmt.Errorf("invalid moq certificate SHA-256 fingerprint")
 		}
-		opts = append(opts, official.WithTLSFingerprints(pin))
+		cfg.TLS.Fingerprints = []string{pin}
 		q.Del(moq.CertHashParam)
 		u.RawQuery = q.Encode()
 	}
+	for _, opt := range options {
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
 	dialCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	client, err := official.Dial(dialCtx, u.String(), append(opts, options...)...)
+	client, err := official.Dial(dialCtx, u.String(), cfg)
 	if err != nil {
 		spmetrics.ReplicationConnectErrorsTotal.Inc()
 		return nil, fmt.Errorf("%w (%s): %w", errMoqUnreachable, rawURL, err)
@@ -735,7 +753,7 @@ func (r *WebsocketReplicator) dialMoq(ctx context.Context, rawURL string, option
 // The peer's route arrives just after the session opens, so this waits for
 // it, but not forever; the peer then serves the broadcast or refuses it.
 func requestMoqBroadcast(ctx context.Context, client *official.Client, streamer string) (*official.BroadcastConsumer, error) {
-	announced, err := client.AnnouncedBroadcast(streamer)
+	announced, err := client.Follow(streamer, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -754,12 +772,12 @@ func requestReplicationBroadcast(ctx context.Context, client *official.Client, s
 	for _, path := range [...]string{moqFullSourcePrefix + streamer, streamer} {
 		broadcast, err := requestMoqBroadcast(ctx, client, path)
 		if err == nil {
-			_, err = broadcast.Catalog(ctx)
+			_, err = moqmedia.CatalogSnapshot(ctx, broadcast)
 			if err == nil {
 				return broadcast, nil
 			}
 		}
-		protocol, ok := official.ProtocolError(err)
+		protocol, ok := official.ProtocolErrorOf(err)
 		// MoQ encodes stream application errors at wire code 64 + application code.
 		if !ok || protocol.Scope != official.ErrorScopeStream || protocol.Kind != official.ProtocolKindApp || protocol.Code != 64+404 {
 			return nil, err
@@ -790,7 +808,7 @@ func (r *WebsocketReplicator) consume(ctx context.Context, broadcast *official.B
 			}
 			source := r.bus.SubscribeSegment(ctx, streamer, "source")
 			defer r.bus.UnsubscribeSegment(context.Background(), streamer, "source", source)
-			waiting, cancel := context.WithTimeout(ctx, time.Duration(moqMaxAgeUs)*time.Microsecond)
+			waiting, cancel := context.WithTimeout(ctx, moqMaxDelay)
 			defer cancel()
 			for {
 				// Retry after subscribing so an admission racing the subscription is
@@ -828,7 +846,7 @@ func (r *WebsocketReplicator) consumeBroadcast(ctx context.Context, broadcast *o
 	if r != nil && r.cli != nil {
 		maxTracks = r.cli.MoqMaxTracks
 	}
-	catalogs, err := broadcast.SubscribeCatalog(ctx)
+	catalogs, err := moqmedia.NewCatalogConsumer(ctx, broadcast, 0)
 	if err != nil {
 		spmetrics.ReplicationConnectErrorsTotal.Inc()
 		return fmt.Errorf("could not subscribe to the catalog: %w", err)
@@ -838,7 +856,7 @@ func (r *WebsocketReplicator) consumeBroadcast(ctx context.Context, broadcast *o
 	g.Go(func() error {
 		var sourceTracks []string
 		renditions := map[string]bool{}
-		for catalog, err := range catalogs.Updates(gctx) {
+		for catalog, err := range catalogs.All(gctx) {
 			if err != nil {
 				return fmt.Errorf("catalog: %w", err)
 			}
@@ -906,7 +924,7 @@ func admitMoqTracks(seen map[string]bool, src, ren []string, limit int) ([]strin
 // ("video1", "audio2"), into the source segment's, in track-id order, and
 // the renditions' (track ids from media.RenditionTrackID(0) on). A track
 // named otherwise is not Streamplace's and is ignored.
-func moqTrackSets(catalog *official.Catalog) (source, renditions []string) {
+func moqTrackSets(catalog *moqmedia.Catalog) (source, renditions []string) {
 	ids := map[string]uint64{}
 	add := func(name, kind string) {
 		if id, err := strconv.ParseUint(strings.TrimPrefix(name, kind), 10, 32); err == nil && strings.HasPrefix(name, kind) {
@@ -972,8 +990,8 @@ func (r *WebsocketReplicator) consumeSource(ctx context.Context, broadcast *offi
 				}
 				ahead[i] = group
 			}
-			if !found || ahead[i].Sequence() < sequence {
-				sequence = ahead[i].Sequence()
+			if !found || ahead[i].Start() < sequence {
+				sequence = ahead[i].Start()
 				found = true
 			}
 		}
@@ -982,7 +1000,7 @@ func (r *WebsocketReplicator) consumeSource(ctx context.Context, broadcast *offi
 		}
 		var segment []byte
 		for i, group := range ahead {
-			if group == nil || group.Sequence() != sequence {
+			if group == nil || group.Start() != sequence {
 				continue
 			}
 			ahead[i] = nil
@@ -1001,7 +1019,7 @@ func (r *WebsocketReplicator) consumeSource(ctx context.Context, broadcast *offi
 // consumeTrack hands each group of a track, one track's canonical segment,
 // to handle in sequence order, until the track ends, handle fails or ctx
 // ends.
-func (r *WebsocketReplicator) consumeTrack(ctx context.Context, broadcast *official.BroadcastConsumer, name string, priority uint8, handle func([]byte) error) error {
+func (r *WebsocketReplicator) consumeTrack(ctx context.Context, broadcast *official.BroadcastConsumer, name string, priority int8, handle func([]byte) error) error {
 	track, err := subscribeMoqTrack(ctx, broadcast, name, priority)
 	if err != nil {
 		return err
@@ -1025,8 +1043,12 @@ func (r *WebsocketReplicator) consumeTrack(ctx context.Context, broadcast *offic
 	}
 }
 
-func subscribeMoqTrack(ctx context.Context, broadcast *official.BroadcastConsumer, name string, priority uint8) (*official.TrackConsumer, error) {
-	track, err := broadcast.SubscribeTrack(ctx, name, &official.Subscription{Priority: priority, MaxAgeUs: moqMaxAgeUs})
+func subscribeMoqTrack(ctx context.Context, broadcast *official.BroadcastConsumer, name string, priority int8) (*official.TrackConsumer, error) {
+	order := official.OrderAscending
+	track, err := broadcast.SubscribeTrack(ctx, name, &official.Subscription{
+		Delay:  official.Delay{Max: moqMaxDelay},
+		Ranges: []official.Range{{Priority: priority, Order: &order}},
+	})
 	if err != nil {
 		spmetrics.ReplicationConnectErrorsTotal.Inc()
 		return nil, fmt.Errorf("could not subscribe to %s: %w", name, err)
@@ -1053,12 +1075,12 @@ func (r *WebsocketReplicator) readMoqGroup(ctx context.Context, group *official.
 			break
 		}
 		if limit > 0 && len(segment)+len(frame.Payload) > limit {
-			return nil, fmt.Errorf("group %d is over %d MiB", group.Sequence(), r.cli.MoqMaxGroupMB)
+			return nil, fmt.Errorf("group %d is over %d MiB", group.Start(), r.cli.MoqMaxGroupMB)
 		}
 		segment = append(segment, frame.Payload...)
 	}
 	if !isMuxl(segment) {
-		return nil, fmt.Errorf("group %d is not a signed MUXL segment", group.Sequence())
+		return nil, fmt.Errorf("group %d is not a signed MUXL segment", group.Start())
 	}
 	return segment, nil
 }

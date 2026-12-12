@@ -11,12 +11,12 @@ overrides:
   '@types/parse-path': '-'
 
 patchedDependencies:
-  '@moq/hang@0.5.4':
-    hash: 86f3a7bd6e2f649545bfdccb698a86c1de8f3b30eb5a15282b171b7349359905
-    path: patches/@moq__hang@0.5.4.patch
-  '@moq/watch@0.6.6':
-    hash: 251fa4aeea5afa26f39874acca222ce7a4e7464c78d69bdda67226c5de96231e
-    path: patches/@moq__watch@0.6.6.patch
+  '@moq/hang@0.22.0':
+    hash: 3caf7176813216ff2ae6fb4de4b80c36767ca684ecb20e9c73b15c528f7a1611
+    path: patches/@moq__hang@0.22.0.patch
+  '@moq/watch@0.22.0':
+    hash: 2be4393a4d9e14ea9ef3de4f329db37df7bbed2930535b89148c6a423cbc501c
+    path: patches/@moq__watch@0.22.0.patch
   core-js:
     hash: 21c25ca1c792d52c0af7b9b268c163b4bda8a72bb061fcc6a07c81a8a42ecfe7
     path: patches/core-js.patch
@@ -778,8 +778,8 @@ importers:
         specifier: ^5.3.0
         version: 5.3.0
       '@moq/watch':
-        specifier: 0.6.6
-        version: 0.6.6(patch_hash=251fa4aeea5afa26f39874acca222ce7a4e7464c78d69bdda67226c5de96231e)(@types/react@19.2.18)(@zod/mini@4.6.7(zod@4.6.7))(react@19.2.0)(zod@4.6.7)
+        specifier: 0.22.0
+        version: 0.22.0(patch_hash=2be4393a4d9e14ea9ef3de4f329db37df7bbed2930535b89148c6a423cbc501c)
       '@sentry/react':
         specifier: ^11.8.0
         version: 11.8.0(react@19.2.0)
@@ -883,6 +883,9 @@ importers:
       '@chromatic-com/storybook':
         specifier: ^5.6.0
         version: 5.6.0(storybook@10.6.3(@types/react@19.2.18)(bufferutil@4.0.8)(prettier@3.9.10)(react-dom@19.2.0(react@19.2.0))(react@19.2.0)(utf-8-validate@5.0.10))
+      '@moq/hang':
+        specifier: 0.22.0
+        version: 0.22.0(patch_hash=3caf7176813216ff2ae6fb4de4b80c36767ca684ecb20e9c73b15c528f7a1611)
       '@playwright/test':
         specifier: ^1.64.1
         version: 1.64.1
@@ -3964,9 +3967,6 @@ packages:
   '@libav.js/types@6.10.9':
     resolution: {integrity: sha512-AdngxD/VO8OI6/w7wlJC77kuFcsSvCUuo2RuC6gGeSW2DEvbzgBo2JtFLV6UWZp/tRNZhKm6jS0Tv8gwCKBHLg==}
 
-  '@libav.js/variant-opus-af@6.10.9':
-    resolution: {integrity: sha512-yULJUCQIHDtwDPbT38t9pP/7EGgqwynVcOau46hZjtCe8TWMp67DTi2X0Emr2M4Ci3nzxNPf25IzO+IXSmHDBg==}
-
   '@mdx-js/mdx@3.1.1':
     resolution: {integrity: sha512-f6ZO2ifpwAQIpzGWaBQT2TXxPv6z3RBzQKpVftEWN78Vl/YweF1uwussDx8ECAXVtr3Rs89fKyG9YlzUs9DyGQ==}
 
@@ -3976,55 +3976,32 @@ packages:
       '@types/react': '>=16'
       react: '>=16'
 
-  '@moq/flate@0.1.3':
-    resolution: {integrity: sha512-7vXSIozvt6hSYCYWRFoReYl8p+fqpSdCsO5imxjqslhpc/zl071aS732Jt/tJ441iqAQBS86FZQuP+xGb0j4Vw==}
+  '@moq/clock@0.22.0':
+    resolution: {integrity: sha512-LqkPhA6HKrSkETyvnYI+4SBlzeFTvSvOrQwLJzU7NuEuJCGcD2K2uUfNmPOWj2e1tQd9zwIqzUpN3kfV0+TK/Q==}
 
-  '@moq/hang@0.5.4':
-    resolution: {integrity: sha512-oHRqFBF1P5O1TVpFmxqWRM6Nkltnu8jzvybk/nIBSyMbUYeFWbbiWaWNDxXu3jeXX7ohm01oh5kkrwT/+bQ1uw==}
+  '@moq/hang@0.22.0':
+    resolution: {integrity: sha512-MB0xL6At+09QXeXZRn7eA7E0m/oYTZ36+3HTDkHRTAANeyR5RZO5phwA9fedUCkK/1IBWycJQJ7eyLWmLjXkjQ==}
 
-  '@moq/json@0.4.3':
-    resolution: {integrity: sha512-HTfLRnuvA5sWvLzXjsfAfrdAUJiLG8FyiWUGmWR598kPq+S2SNJ3gK1uoUWeb/+z/fgEY/kdrg1BHv+TmAz/3g==}
-    peerDependencies:
-      '@zod/mini': ^4.5.0
-      zod: ^4.5.0
+  '@moq/json@0.22.0':
+    resolution: {integrity: sha512-8Ro/E4F1dRtqjRh8fMz4N4iSUTJRVnHayZrkPnQZhKvb7BaOiPxrfRzV6mvHh1v/SwIvBVAWewPWm+14htOrjQ==}
 
-  '@moq/loc@0.2.4':
-    resolution: {integrity: sha512-cwe0y+j7mfIuC+DOrfdLB1k5YU2+/xIfhnTv8VEiKLM5ZyfOZHblK3UwnrKqChcKkGFt3FkedRWFLMDIt9GCuA==}
+  '@moq/libav@0.22.0':
+    resolution: {integrity: sha512-PzRrsN/zcvUu9JqDV+nyrFzpf+DdtzAUmKFWqs/DUObRQj39RTN+5rHaP4Zu488Dv1ymGqsSdfv7lxDNt63Bnw==}
 
-  '@moq/msf@0.3.1':
-    resolution: {integrity: sha512-ZM9aZEtK/3dudeM2t5N9lujIpqEeDDOi6uHQp63mYOsBLlEUFEKff6y6WLicJJxGT9BM3h0mxh1Sv9YBT6jceQ==}
+  '@moq/msf@0.22.0':
+    resolution: {integrity: sha512-LVS/HqO8QfV4KF/KtdnupWM0E21KphTw5DudpxGF4nZ2cWBLForLz0bhmZmMykUVYfZheJN+OPG5cKQMr5ZdxA==}
 
-  '@moq/net@0.4.6':
-    resolution: {integrity: sha512-ePAkUexvNMvnTL/Er5ehZ76J43ZaURio4ixZXMVEP9WikqHg1UUYCkooXXCQyUSgKVwaXOrDXGsZ6EWK9TZ/Bw==}
-    peerDependencies:
-      '@zod/mini': ^4.5.0
-      zod: ^4.5.0
+  '@moq/net@0.22.0':
+    resolution: {integrity: sha512-iHUYNYSPyzfkDC7y2SQjQWLfofReDwYkO49ellgRNXBVezPgB1Cczd6B0fquSC0UGO18Oh2LO++9kNyksW6cjg==}
 
-  '@moq/pattern@0.2.1':
-    resolution: {integrity: sha512-NXlegs0abkYoIUkcxyJjnUHC1CGw8VkooAbuNKLK5AF0hCAyUWw1QNliHaLBty4K76qfrrvJK6cf7j31Z0KF0A==}
+  '@moq/qmux@0.4.0':
+    resolution: {integrity: sha512-MIV4zIJcy9ar6CNy9vHrFbbJtawg3uutDa4TF3hjhKawJW4weA0WoCzFQtuKBQ0KAakpxnvYyQBb/QiL0vvQMA==}
 
-  '@moq/qmux@0.3.4':
-    resolution: {integrity: sha512-6XxjqsK1bi2bdIZ7+g8gkHh3v6NOEArqb6IMtHokZI+wP4Y7OB45zHrxUe7v42pcf08RnfqfTkphxHgZfVLyPw==}
+  '@moq/signals@0.22.0':
+    resolution: {integrity: sha512-kpVpXy0PBfQhe6wqsiOTHO/xkjKy/+NmvabAIQpHUuZDeQLtR1fhxUPxDrI1rXruAEN5mJxG6Vugj2dizemxyQ==}
 
-  '@moq/signals@0.2.6':
-    resolution: {integrity: sha512-8L5y9cJSOVYGrHCZ20kcZsrmoxVXzl2dBQhsRj8H4zbbul70SmZcdeLG+O3JBP5W3tjo8EmLR+DOmh1/p7QQYw==}
-    peerDependencies:
-      '@types/react': ^19.2.17
-      react: ^19.3.0
-      solid-js: ^1.9.15
-    peerDependenciesMeta:
-      '@types/react':
-        optional: true
-      react:
-        optional: true
-      solid-js:
-        optional: true
-
-  '@moq/watch@0.6.6':
-    resolution: {integrity: sha512-wtUoblpIS/UTgrW/IeQ6dlsZJDVo5nAbzU8oJWDU4K6JSiKyD1b08p19LPloeRJ/UPpA17r1PM4l35IOuoMXdg==}
-
-  '@moq/web-socket-stream@0.1.1':
-    resolution: {integrity: sha512-VKi/GE/CLqmbEZlgNbBLbAFk2pQTxT+KUD2DjCSoxqZxbS3KBe5BBZ0m3fila4fEGyll2JT5MmgEyVr4zkZEVA==}
+  '@moq/watch@0.22.0':
+    resolution: {integrity: sha512-0dsJIvTWhTklYSnsZNlQSx84EsAAD43pXMynISYjj9KDRO3J8GR7BLG242QfD1DgeMwglxrCGTT1KlWum1nlvw==}
 
   '@napi-rs/lzma-linux-x64-gnu@1.5.1':
     resolution: {integrity: sha512-oTXEIha4SsuXdTA4Iyskj0kpdx2yVXdhd75c2v3xGrHFfVMsbhTPZU/nMPL4sWKo4pBHm3aucLaqGlF696dTyQ==}
@@ -6368,11 +6345,13 @@ packages:
   '@sentry/cli@2.58.4':
     resolution: {integrity: sha512-ArDrpuS8JtDYEvwGleVE+FgR+qHaOp77IgdGSacz6SZy6Lv90uX0Nu4UrHCQJz8/xwIcNxSqnN22lq0dH4IqTg==}
     engines: {node: '>= 10'}
+    deprecated: Use the sentry package instead.
     hasBin: true
 
   '@sentry/cli@3.8.1':
     resolution: {integrity: sha512-9bcaIaUzT/GLIKRyO1VUiX+DKaLza9/QBjdFdSuzOoP721Oy/HNGjn67ieA6yIpEyw7uEcUGuRqy8aUozKGaEg==}
     engines: {node: '>= 18'}
+    deprecated: Use the sentry package instead.
     hasBin: true
 
   '@sentry/conventions@0.27.0':
@@ -6657,6 +6636,9 @@ packages:
   '@smithy/smithy-client@4.12.5':
     resolution: {integrity: sha512-UqwYawyqSr/aog8mnLnfbPurS0gi4G7IYDcD28cUIBhsvWs1+rQcL2IwkUQ+QZ7dibaoRzhNF99fAQ9AUcO00w==}
     engines: {node: '>=18.0.0'}
+    deprecated: |-
+      Deprecated due to a bug in custom logger data redaction. Upgrade to the latest version. If you used a custom logger with
+        this version, review your logs and rotate any credentials or other secrets. See https://github.com/aws/aws-sdk-js-v3/issues/8393.
 
   '@smithy/types@4.13.1':
     resolution: {integrity: sha512-787F3yzE2UiJIQ+wYW1CVg2odHjmaWLGksnKQHUrK/lYZSEcy1msuLVvxaR/sI2/aDe9U+TBuLsXnr3vod1g0g==}
@@ -6842,16 +6824,6 @@ packages:
         optional: true
       typescript:
         optional: true
-
-  '@svta/cml-iso-bmff@1.0.7':
-    resolution: {integrity: sha512-pYM60+pcGd8G8USeVKOe4X25FdmKd4ihTLQWRszxSE/E0I/SFugqeexdlXyBiJbOhkzc8PFceIWv+RvrB9+NDw==}
-    engines: {node: '>=20'}
-    peerDependencies:
-      '@svta/cml-utils': ^1.6.2
-
-  '@svta/cml-utils@1.7.0':
-    resolution: {integrity: sha512-NNa9v5CxrmULRAu5zx1ENHVwF4xKfclEdm+OmaIZDwoTNLVpf7JGgwbxkYsbRQYPCZrQTTLlR4sVjwgS6gcmug==}
-    engines: {node: '>=20'}
 
   '@swc/core-darwin-arm64@1.16.18':
     resolution: {integrity: sha512-ozgiCHyFDCwfXzTnaLR+i8WxEyt06GTudn9rPh08vj+u3Z8vMvt5Pi8T+BikyNXm7y++h6UMdqsnJuWrV+tk2A==}
@@ -7752,11 +7724,6 @@ packages:
     resolution: {integrity: sha512-nrUSn7hzt7J6JWgWGz78ZYI8wj+gdIJdk0Ynjpp8l+trkn58Uqsf6RYrYkEK+3X18EX+TNdtJI0WxAtc+L84SQ==}
     hasBin: true
 
-  '@zod/mini@4.6.7':
-    resolution: {integrity: sha512-oLORzy4OERpr+gaITCsrCK9uDWd9lOCLG00fRZEJidVITLS5SQtifmzP6fBSFH9YxkXFoT6/o4bRZDq2tTHrog==}
-    peerDependencies:
-      zod: ^4.6.0
-
   '@zxing/browser@0.1.5':
     resolution: {integrity: sha512-4Lmrn/il4+UNb87Gk8h1iWnhj39TASEHpd91CwwSJtY5u+wa0iH9qS0wNLAWbNVYXR66WmT5uiMhZ7oVTrKfxw==}
     peerDependencies:
@@ -7996,9 +7963,6 @@ packages:
   async-function@1.0.0:
     resolution: {integrity: sha512-hsU18Ae8CDTR6Kgu9DYf0EbCr/a5iGL0rytQDobUcdpYOKokk8LEjVphnXkDkgpi0wYVsqrXuP0bZxJaTqdgoA==}
     engines: {node: '>= 0.4'}
-
-  async-mutex@0.5.0:
-    resolution: {integrity: sha512-1A94B18jkJ3DYq284ohPxoXbfTA5HsQ7/Mf4DEhcyLx3Bz27Rh59iScbB6EPiP+B+joue6YCxcMXSbFC1tZKwA==}
 
   async-retry@1.3.3:
     resolution: {integrity: sha512-wfr/jstw9xNi/0teMHrRW7dsz3Lt5ARhYNZ2ewpadnhaIp5mbALhOAP+EAdsC7t4Z6wqsDVv9+W6gm1Dk9mEyw==}
@@ -10133,6 +10097,7 @@ packages:
   glob@13.0.6:
     resolution: {integrity: sha512-Wjlyrolmm8uDpm/ogGyXZXb1Z+Ca2B8NbJwqBVg0axK9GbBeoS7yGV6vjXnYdGm6X53iehEuxxbyiKp8QmN4Vw==}
     engines: {node: 18 || 20 || >=22}
+    deprecated: Old versions of glob are not supported, and contain widely publicized security vulnerabilities, which have been fixed in the current version. Please update. Support for old versions may be purchased (at exorbitant rates) by contacting i@izs.me
 
   glob@7.2.3:
     resolution: {integrity: sha512-nFR0zLpU2YCaRxwoCJvL6UvCH2JFyFVIvwTLsIf21AuHlMskA1hhTdk+LlYJtOlYt9v6dvszD2BGRqBL+iQK9Q==}
@@ -19867,8 +19832,6 @@ snapshots:
 
   '@libav.js/types@6.10.9': {}
 
-  '@libav.js/variant-opus-af@6.10.9': {}
-
   '@mdx-js/mdx@3.1.1':
     dependencies:
       '@types/estree': 1.0.9
@@ -19905,100 +19868,58 @@ snapshots:
       '@types/react': 19.2.18
       react: 19.2.0
 
-  '@moq/flate@0.1.3':
+  '@moq/clock@0.22.0': {}
+
+  '@moq/hang@0.22.0(patch_hash=3caf7176813216ff2ae6fb4de4b80c36767ca684ecb20e9c73b15c528f7a1611)':
     dependencies:
+      '@moq/clock': 0.22.0
+      '@moq/json': 0.22.0
+      '@moq/net': 0.22.0
+      '@moq/signals': 0.22.0
+      zod: 4.6.7
+
+  '@moq/json@0.22.0':
+    dependencies:
+      '@moq/clock': 0.22.0
+      '@moq/net': 0.22.0
+      '@moq/signals': 0.22.0
+
+  '@moq/libav@0.22.0':
+    dependencies:
+      '@libav.js/types': 6.10.9
+
+  '@moq/msf@0.22.0':
+    dependencies:
+      '@moq/json': 0.22.0
+      '@moq/net': 0.22.0
+      zod: 4.6.7
+
+  '@moq/net@0.22.0':
+    dependencies:
+      '@moq/clock': 0.22.0
+      '@moq/qmux': 0.4.0
+      '@moq/signals': 0.22.0
       pako: 3.0.3
 
-  '@moq/hang@0.5.4(patch_hash=86f3a7bd6e2f649545bfdccb698a86c1de8f3b30eb5a15282b171b7349359905)(@types/react@19.2.18)(react@19.2.0)':
+  '@moq/qmux@0.4.0':
+    dependencies:
+      '@moq/clock': 0.22.0
+
+  '@moq/signals@0.22.0':
+    dependencies:
+      '@moq/clock': 0.22.0
+
+  '@moq/watch@0.22.0(patch_hash=2be4393a4d9e14ea9ef3de4f329db37df7bbed2930535b89148c6a423cbc501c)':
     dependencies:
       '@kixelated/libavjs-webcodecs-polyfill': 0.5.6
-      '@libav.js/variant-opus-af': 6.10.9
-      '@moq/json': 0.4.3(@types/react@19.2.18)(@zod/mini@4.6.7(zod@4.6.7))(react@19.2.0)(zod@4.6.7)
-      '@moq/loc': 0.2.4(@types/react@19.2.18)(@zod/mini@4.6.7(zod@4.6.7))(react@19.2.0)(zod@4.6.7)
-      '@moq/net': 0.4.6(@types/react@19.2.18)(@zod/mini@4.6.7(zod@4.6.7))(react@19.2.0)(zod@4.6.7)
-      '@moq/signals': 0.2.6(@types/react@19.2.18)(react@19.2.0)
-      '@svta/cml-iso-bmff': 1.0.7(@svta/cml-utils@1.7.0)
-      '@svta/cml-utils': 1.7.0
-      '@zod/mini': 4.6.7(zod@4.6.7)
-      zod: 4.6.7
-    transitivePeerDependencies:
-      - '@types/react'
-      - react
-      - solid-js
-
-  '@moq/json@0.4.3(@types/react@19.2.18)(@zod/mini@4.6.7(zod@4.6.7))(react@19.2.0)(zod@4.6.7)':
-    dependencies:
-      '@moq/flate': 0.1.3
-      '@moq/net': 0.4.6(@types/react@19.2.18)(@zod/mini@4.6.7(zod@4.6.7))(react@19.2.0)(zod@4.6.7)
-      '@moq/signals': 0.2.6(@types/react@19.2.18)(react@19.2.0)
-      '@zod/mini': 4.6.7(zod@4.6.7)
-      zod: 4.6.7
-    transitivePeerDependencies:
-      - '@types/react'
-      - react
-      - solid-js
-
-  '@moq/loc@0.2.4(@types/react@19.2.18)(@zod/mini@4.6.7(zod@4.6.7))(react@19.2.0)(zod@4.6.7)':
-    dependencies:
-      '@moq/net': 0.4.6(@types/react@19.2.18)(@zod/mini@4.6.7(zod@4.6.7))(react@19.2.0)(zod@4.6.7)
-    transitivePeerDependencies:
-      - '@types/react'
-      - '@zod/mini'
-      - react
-      - solid-js
-      - zod
-
-  '@moq/msf@0.3.1(@types/react@19.2.18)(react@19.2.0)':
-    dependencies:
-      '@moq/net': 0.4.6(@types/react@19.2.18)(@zod/mini@4.6.7(zod@4.6.7))(react@19.2.0)(zod@4.6.7)
-      '@zod/mini': 4.6.7(zod@4.6.7)
-      zod: 4.6.7
-    transitivePeerDependencies:
-      - '@types/react'
-      - react
-      - solid-js
-
-  '@moq/net@0.4.6(@types/react@19.2.18)(@zod/mini@4.6.7(zod@4.6.7))(react@19.2.0)(zod@4.6.7)':
-    dependencies:
-      '@moq/pattern': 0.2.1
-      '@moq/qmux': 0.3.4
-      '@moq/signals': 0.2.6(@types/react@19.2.18)(react@19.2.0)
-      '@zod/mini': 4.6.7(zod@4.6.7)
-      async-mutex: 0.5.0
-      bowser: 2.14.1
-      zod: 4.6.7
-    transitivePeerDependencies:
-      - '@types/react'
-      - react
-      - solid-js
-
-  '@moq/pattern@0.2.1': {}
-
-  '@moq/qmux@0.3.4':
-    dependencies:
-      '@moq/web-socket-stream': 0.1.1
-
-  '@moq/signals@0.2.6(@types/react@19.2.18)(react@19.2.0)':
-    optionalDependencies:
-      '@types/react': 19.2.18
-      react: 19.2.0
-
-  '@moq/watch@0.6.6(patch_hash=251fa4aeea5afa26f39874acca222ce7a4e7464c78d69bdda67226c5de96231e)(@types/react@19.2.18)(@zod/mini@4.6.7(zod@4.6.7))(react@19.2.0)(zod@4.6.7)':
-    dependencies:
-      '@moq/hang': 0.5.4(patch_hash=86f3a7bd6e2f649545bfdccb698a86c1de8f3b30eb5a15282b171b7349359905)(@types/react@19.2.18)(react@19.2.0)
-      '@moq/json': 0.4.3(@types/react@19.2.18)(@zod/mini@4.6.7(zod@4.6.7))(react@19.2.0)(zod@4.6.7)
-      '@moq/msf': 0.3.1(@types/react@19.2.18)(react@19.2.0)
-      '@moq/net': 0.4.6(@types/react@19.2.18)(@zod/mini@4.6.7(zod@4.6.7))(react@19.2.0)(zod@4.6.7)
-      '@moq/signals': 0.2.6(@types/react@19.2.18)(react@19.2.0)
+      '@moq/clock': 0.22.0
+      '@moq/hang': 0.22.0(patch_hash=3caf7176813216ff2ae6fb4de4b80c36767ca684ecb20e9c73b15c528f7a1611)
+      '@moq/json': 0.22.0
+      '@moq/libav': 0.22.0
+      '@moq/msf': 0.22.0
+      '@moq/net': 0.22.0
+      '@moq/signals': 0.22.0
       media-captions: 0.0.18
-    transitivePeerDependencies:
-      - '@types/react'
-      - '@zod/mini'
-      - react
-      - solid-js
-      - zod
-
-  '@moq/web-socket-stream@0.1.1': {}
 
   '@napi-rs/lzma-linux-x64-gnu@1.5.1':
     optional: true
@@ -22946,12 +22867,6 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@svta/cml-iso-bmff@1.0.7(@svta/cml-utils@1.7.0)':
-    dependencies:
-      '@svta/cml-utils': 1.7.0
-
-  '@svta/cml-utils@1.7.0': {}
-
   '@swc/core-darwin-arm64@1.16.18':
     optional: true
 
@@ -23954,10 +23869,6 @@ snapshots:
     dependencies:
       argparse: 2.0.1
 
-  '@zod/mini@4.6.7(zod@4.6.7)':
-    dependencies:
-      zod: 4.6.7
-
   '@zxing/browser@0.1.5(@zxing/library@0.21.3)':
     dependencies:
       '@zxing/library': 0.21.3
@@ -24259,10 +24170,6 @@ snapshots:
       - yaml
 
   async-function@1.0.0: {}
-
-  async-mutex@0.5.0:
-    dependencies:
-      tslib: 2.8.1
 
   async-retry@1.3.3:
     dependencies:

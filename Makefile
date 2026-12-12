@@ -291,7 +291,7 @@ meson-compile:
 # Meson preserves local edits in a stash when refreshing sources and patches.
 .PHONY: native-source
 native-source:
-	@set -e; for project in moq-noq moq; do \
+	@set -e; for project in moq; do \
 		meson subprojects download --sourcedir . "$$project"; \
 		wrap="subprojects/$$project.wrap"; \
 		if [ "$$(git -C "subprojects/$$project" rev-parse HEAD)" != "$$(sed -n 's/^revision = //p' "$$wrap")" ] || \
