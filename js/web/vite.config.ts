@@ -49,6 +49,44 @@ export default defineConfig(async () => {
         "@": resolve(import.meta.dirname, "./src"),
       },
     },
+    build: {
+      rolldownOptions: {
+        output: {
+          codeSplitting: {
+            minSize: 20_000,
+            groups: [
+              {
+                name: "vendor-react",
+                test: /node_modules[\\/](react|react-dom|scheduler|use-sync-external-store|zustand)[\\/]/,
+                priority: 30,
+              },
+              {
+                name: "vendor-tanstack",
+                test: /node_modules[\\/]@tanstack[\\/]/,
+                priority: 25,
+              },
+              {
+                name: "vendor-base-ui",
+                test: /node_modules[\\/]@base-ui[\\/]/,
+                minShareCount: 10,
+                priority: 25,
+              },
+              {
+                name: "vendor-i18n",
+                test: /node_modules[\\/](i18next|react-i18next|i18next-fluent|@fluent)[\\/]/,
+                priority: 25,
+              },
+              {
+                name: "vendor-atproto",
+                test: /(?:node_modules[\\/]@atproto[\\/](?:api|lex|xrpc|syntax)|[\\/]js[\\/](?:streamplace|core)[\\/])/,
+                minShareCount: 10,
+                priority: 20,
+              },
+            ],
+          },
+        },
+      },
+    },
     server: {
       port: 5173,
       strictPort: false,

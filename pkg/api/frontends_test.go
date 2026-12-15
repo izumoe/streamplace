@@ -54,6 +54,7 @@ func TestBundledWebFrontend(t *testing.T) {
 				require.Equal(t, "isolate-and-credentialless", rec.Header().Get("Document-Isolation-Policy"))
 				require.Empty(t, rec.Header().Get("Cross-Origin-Opener-Policy"))
 				require.Empty(t, rec.Header().Get("Cross-Origin-Embedder-Policy"))
+				require.NotContains(t, rec.Header().Get("Cache-Control"), "immutable", path)
 				require.NotContains(t, rec.Body.String(), "_expo/static/js/web", path)
 			}
 		})
@@ -63,7 +64,20 @@ func TestBundledWebFrontend(t *testing.T) {
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, script, nil))
 		require.Equal(t, http.StatusOK, rec.Code)
+		require.Equal(t, "public, max-age=31536000, immutable", rec.Header().Get("Cache-Control"))
 		require.Equal(t, asset, rec.Body.Bytes())
+	})
+
+	t.Run("static icon and service worker caching", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/favicon.svg", nil))
+		require.Equal(t, http.StatusOK, rec.Code)
+		require.Equal(t, "public, max-age=2592000", rec.Header().Get("Cache-Control"))
+
+		swRec := httptest.NewRecorder()
+		handler.ServeHTTP(swRec, httptest.NewRequest(http.MethodGet, "/sw.js", nil))
+		require.Equal(t, http.StatusOK, swRec.Code)
+		require.Empty(t, swRec.Header().Get("Cache-Control"))
 	})
 
 	for _, path := range []string{

@@ -35,6 +35,18 @@ describe("OAuth initialization", () => {
 
   afterEach(() => vi.restoreAllMocks());
 
+  it("skips loading OAuth client on anonymous startup when no DID is stored", async () => {
+    const store = makeStore();
+
+    await store.getState().loadOAuthClient();
+
+    expect(createOAuthClient).not.toHaveBeenCalled();
+    expect(store.getState().anonPDSAgent).toBeInstanceOf(StreamplaceAgent);
+    expect(store.getState().authStatus).toBe("loggedOut");
+    expect(store.getState().pdsAgent).toBeNull();
+    expect(errorLog).not.toHaveBeenCalled();
+  });
+
   it("makes public reads available while OAuth initialization is pending", async () => {
     let finish!: (client: OAuthClient) => void;
     vi.mocked(createOAuthClient).mockReturnValue(
@@ -43,7 +55,7 @@ describe("OAuth initialization", () => {
       }),
     );
     const store = makeStore();
-    const initializing = store.getState().loadOAuthClient();
+    const initializing = store.getState().loadOAuthClient({ force: true });
     try {
       expect(store.getState().anonPDSAgent).toBeInstanceOf(StreamplaceAgent);
     } finally {
@@ -60,7 +72,7 @@ describe("OAuth initialization", () => {
     vi.mocked(createOAuthClient).mockRejectedValue(reason);
     const store = makeStore();
 
-    await store.getState().loadOAuthClient();
+    await store.getState().loadOAuthClient({ force: true });
 
     expect(store.getState().authStatus).toBe("loggedOut");
     expect(store.getState().anonPDSAgent).toBeInstanceOf(StreamplaceAgent);
@@ -134,7 +146,7 @@ describe("OAuth initialization", () => {
     const store = makeStore();
     store.getState().setLoginError("Sign-in is unavailable. Please try again.");
 
-    await store.getState().loadOAuthClient();
+    await store.getState().loadOAuthClient({ force: true });
 
     expect(store.getState().authStatus).toBe("loggedOut");
     expect(store.getState().loginState.error).toBeNull();
