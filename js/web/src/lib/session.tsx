@@ -7,7 +7,7 @@
 // `getClient` was dropped from the public API; nothing in the web
 // uses it directly anymore, and callers who need the underlying
 // client can read the slice's `client` field.
-import { OAuthSession } from "@atproto/oauth-client-browser";
+import type { OAuthSession } from "@atproto/oauth-client-browser";
 import {
   createContext,
   useCallback,
