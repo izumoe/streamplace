@@ -3,14 +3,16 @@ import {
   AppBskyActorDefs,
   ComAtprotoRepoListRecords,
 } from "@atproto/api";
-import { OAuthSession } from "@atproto/oauth-client-browser";
+import type { OAuthSession } from "@atproto/oauth-client-browser";
 import { getBrowserName } from "@streamplace/core";
 import { StreamplaceAgent, place } from "streamplace";
 import { StateCreator } from "zustand";
-import createOAuthClient from "../../oauth";
+import type createOAuthClient from "../../oauth";
 import { storage } from "../../storage";
 import { AppStore } from "../index";
 import { DID_KEY, STORED_KEY_KEY, StreamKey } from "./baseSlice";
+
+const loadCreateOAuthClient = async () => (await import("../../oauth")).default;
 
 type NewLivestream = {
   loading: boolean;
@@ -59,7 +61,7 @@ export interface BlueskySlice {
   } | null;
   // actions
   clearNotification: () => void;
-  loadOAuthClient: () => Promise<void>;
+  loadOAuthClient: (opts?: { force?: boolean }) => Promise<void>;
   oauthError: (error: string, description: string) => void;
   login: (handle: string, mode?: "popup" | "redirect") => Promise<void>;
   logout: () => Promise<void>;
@@ -172,6 +174,9 @@ export const createBlueskySlice: StateCreator<
       await storage.setItem("returnRoute", JSON.stringify(returnRoute));
     }
     set({ showLoginModal: true, returnRoute: returnRoute || null });
+    if (!get().client) {
+      void get().loadOAuthClient({ force: true });
+    }
   },
 
   closeLoginModal: () => {
@@ -184,13 +189,16 @@ export const createBlueskySlice: StateCreator<
 
   openPdsModal: () => {
     set({ showPdsModal: true });
+    if (!get().client) {
+      void get().loadOAuthClient({ force: true });
+    }
   },
 
   closePdsModal: () => {
     set({ showPdsModal: false });
   },
 
-  loadOAuthClient: async () => {
+  loadOAuthClient: async (opts?: { force?: boolean }) => {
     try {
       const { url: streamplaceUrl, oauthSession, pdsAgent, loginState } = get();
       set({
@@ -198,12 +206,21 @@ export const createBlueskySlice: StateCreator<
         anonPDSAgent: new StreamplaceAgent(streamplaceUrl),
         loginState: { ...loginState, error: null },
       });
-      const client = await createOAuthClient(streamplaceUrl);
       const maybeDIDs = await Promise.all([
         storage.getItem(DID_KEY),
         storage.getItem("@@atproto/oauth-client-browser(sub)"),
       ]);
       const did = maybeDIDs.find((d) => d !== null) || null;
+      if (!did && !opts?.force && !get().client) {
+        set({
+          oauthSession: null,
+          authStatus: "loggedOut",
+          pdsAgent: null,
+        });
+        return;
+      }
+      const createClient = await loadCreateOAuthClient();
+      const client = await createClient(streamplaceUrl);
       let session: OAuthSession | null = null;
       if (did) {
         try {
@@ -269,7 +286,7 @@ export const createBlueskySlice: StateCreator<
     });
     try {
       const state = get() as BlueskySlice;
-      await state.loadOAuthClient();
+      await state.loadOAuthClient({ force: true });
       const updatedState = get() as BlueskySlice;
       if (!updatedState.client) {
         throw new Error(
@@ -429,7 +446,8 @@ export const createBlueskySlice: StateCreator<
         throw new Error("Missing params, got: " + url);
       }
       const streamplaceUrl = get().url;
-      const client = await createOAuthClient(streamplaceUrl);
+      const createClient = await loadCreateOAuthClient();
+      const client = await createClient(streamplaceUrl);
       try {
         // initCallback handles the popup handoff via BroadcastChannel:
         // when the state param is POPUP_STATE_PREFIX-prefixed (i.e. this

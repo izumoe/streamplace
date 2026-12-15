@@ -13,6 +13,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -489,6 +490,14 @@ func (a *StreamplaceAPI) notFoundLinkingHandler(ctx context.Context, linker *lin
 			defaultHandler.ServeHTTP(w, req)
 			return
 		}
+		if info, err := fs.Stat(files, maybeHandle); err == nil && !info.IsDir() {
+			defaultHandler.ServeHTTP(w, req)
+			return
+		}
+		if a.Model == nil {
+			defaultHandler.ServeHTTP(w, req)
+			return
+		}
 		repo, err := a.Model.GetRepoByHandleOrDID(maybeHandle)
 		if err != nil || repo == nil {
 			log.Error(ctx, "no repo found", "maybeHandle", maybeHandle)
@@ -571,12 +580,32 @@ func (a *StreamplaceAPI) hydrateAuthorName(ctx context.Context, author *appbsky.
 	}
 }
 
+func staticCacheControl(urlPath string) string {
+	if strings.HasPrefix(urlPath, "/assets/") {
+		return "public, max-age=31536000, immutable"
+	}
+	if strings.HasPrefix(urlPath, "/fonts/") {
+		return "public, max-age=2592000"
+	}
+	switch strings.ToLower(path.Ext(urlPath)) {
+	case ".svg", ".png", ".ico", ".webp", ".woff2":
+		return "public, max-age=2592000"
+	default:
+		return ""
+	}
+}
+
 func (a *StreamplaceAPI) FileHandler(ctx context.Context, fs http.Handler) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		noslash := req.URL.Path[1:]
 		ct, ok := a.Mimes[noslash]
 		if ok {
 			w.Header().Set("content-type", ct)
+		}
+		if w.Header().Get("Cache-Control") == "" {
+			if cc := staticCacheControl(req.URL.Path); cc != "" {
+				w.Header().Set("Cache-Control", cc)
+			}
 		}
 		fs.ServeHTTP(w, req)
 	}
