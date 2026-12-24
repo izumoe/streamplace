@@ -2,6 +2,7 @@ import { $Typed, AppBskyRichtextFacet } from "@atproto/api";
 import type { LivestreamStore } from "@streamplace/core";
 import {
   deleteTeleport,
+  formatHandle,
   formatHandleWithAt,
   segmentize,
   type Facet,
@@ -122,7 +123,7 @@ function PinnedNotification({
   const message = comment.message as ChatMessageViewHydrated | undefined;
   const record = comment.record;
   const authorColor = rgbColor(message?.chatProfile?.color);
-  const authorName = message ? formatHandleWithAt(message.author) : "unknown";
+  const authorName = message ? formatHandle(message.author) : "unknown";
   const messageRecord = message?.record as
     ChatMessageViewHydrated["record"] | undefined;
   const text = messageRecord?.text || "";

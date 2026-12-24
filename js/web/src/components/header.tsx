@@ -334,6 +334,7 @@ export function UserProfile({
               render={
                 <button
                   type="button"
+                  data-testid="user-menu-trigger"
                   className="focus-visible:outline-ring flex size-8 items-center justify-center rounded-full border border-(--color-border) bg-(--color-bg) transition-colors hover:border-(--color-border-strong) focus-visible:outline-2 focus-visible:outline-offset-2"
                   title={
                     displayName ? t("signed-in-as", { handle }) : t("profile")

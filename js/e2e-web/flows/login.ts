@@ -50,7 +50,9 @@ export async function loginThroughPds(
   // back through the node's /oauth/return to the app's /login, which lands a
   // logged-in user on their account settings
   await page.waitForURL((u) => u.origin === appOrigin, { timeout: 60_000 });
-  await expect(page.locator('header a[href="/settings/account"]')).toBeVisible({
+  await expect(
+    page.locator('header [data-testid="user-menu-trigger"]'),
+  ).toBeVisible({
     timeout: 30_000,
   });
 }
