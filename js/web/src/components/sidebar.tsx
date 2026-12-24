@@ -105,11 +105,7 @@ export default function SidebarComponent() {
                   const viewers = stream.viewerCount?.count;
                   return (
                     <SidebarMenuItem key={stream.uri}>
-                      <Link
-                        to="/$user"
-                        params={{ user }}
-                        className="w-full"
-                      >
+                      <Link to="/$user" params={{ user }} className="w-full">
                         <SidebarMenuButton
                           tooltip={user}
                           className="h-9 gap-2.5 px-2 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:overflow-visible group-data-[collapsible=icon]:p-0!"

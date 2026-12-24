@@ -278,7 +278,10 @@ export default function Header() {
                     className="flex items-center gap-2 py-2 text-center text-sm text-(--color-accent) transition-colors hover:bg-(--color-bg-overlay)"
                   >
                     {t("more-results")}{" "}
-                    <IconArrowRight stroke={1.8} className="inline h-3.5 w-3.5" />
+                    <IconArrowRight
+                      stroke={1.8}
+                      className="inline h-3.5 w-3.5"
+                    />
                   </Link>
                 </div>
               </div>
@@ -318,9 +321,7 @@ export function UserProfile({
   const canStream =
     !nodeAccess.nodeMatchesSession || !capabilities
       ? true
-      : capabilities.some(
-          (c) => c.capability === "streamer" && c.allowed,
-        );
+      : capabilities.some((c) => c.capability === "streamer" && c.allowed);
   const canUpload =
     capabilities?.some((c) => c.capability === "vod" && c.allowed) === true;
 

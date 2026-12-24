@@ -65,7 +65,9 @@ function SearchPage() {
       const record = video.record as place.stream.video.Main;
       const title = record.title?.toLowerCase() ?? "";
       const handle = formatHandle(video.author).toLowerCase();
-      return title.includes(normalizedQuery) || handle.includes(normalizedQuery);
+      return (
+        title.includes(normalizedQuery) || handle.includes(normalizedQuery)
+      );
     });
   }, [videos, normalizedQuery]);
 
@@ -88,8 +90,7 @@ function SearchPage() {
     navigate({ search: { q: value || undefined }, replace: true });
   };
 
-  const showLive =
-    (tab === "all" || tab === "live") && matchingLive.length > 0;
+  const showLive = (tab === "all" || tab === "live") && matchingLive.length > 0;
   const showChannels =
     (tab === "all" || tab === "channels") && results.length > 0;
   const showVideos =

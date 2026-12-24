@@ -7,6 +7,12 @@ import {
   type LivestreamStore,
   type TeleportErrorData,
 } from "@streamplace/core";
+import {
+  IconCornerUpLeft,
+  IconMoodSmile,
+  IconSettings,
+  IconX,
+} from "@tabler/icons-react";
 import { Extension } from "@tiptap/core";
 import MentionBase from "@tiptap/extension-mention";
 import Placeholder from "@tiptap/extension-placeholder";
@@ -15,12 +21,6 @@ import { EditorContent, ReactRenderer, useEditor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import { exitSuggestion, Suggestion } from "@tiptap/suggestion";
 import type { SkinTone } from "frimousse";
-import {
-  IconCornerUpLeft,
-  IconMoodSmile,
-  IconSettings,
-  IconX,
-} from "@tabler/icons-react";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";

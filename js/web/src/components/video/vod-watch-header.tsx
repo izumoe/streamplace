@@ -23,7 +23,6 @@ import type { VideoView } from "@/hooks/use-video-record";
 import { useVodLike } from "@/hooks/use-vod-like";
 import { cn } from "@/lib/utils";
 import { formatHandle } from "@streamplace/core";
-import { Link } from "@tanstack/react-router";
 import {
   IconCheck,
   IconCode,
@@ -35,6 +34,7 @@ import {
   IconSend,
   IconShare2,
 } from "@tabler/icons-react";
+import { Link } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { place } from "streamplace";
@@ -205,7 +205,10 @@ export function VodWatchHeader({
             disabled={like.loading}
             onClick={like.toggle}
           >
-            <IconHeart stroke={1.8} className={cn(like.liked && "fill-current")} />
+            <IconHeart
+              stroke={1.8}
+              className={cn(like.liked && "fill-current")}
+            />
             <span className="tabular-nums">{like.count}</span>
           </Button>
 

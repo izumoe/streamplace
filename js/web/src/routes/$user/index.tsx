@@ -35,12 +35,6 @@ import {
   useActorLookup,
 } from "@streamplace/core";
 import {
-  createFileRoute,
-  Link,
-  notFound,
-  useNavigate,
-} from "@tanstack/react-router";
-import {
   IconCheck,
   IconChevronDown,
   IconExternalLink,
@@ -50,6 +44,12 @@ import {
   IconSearch,
   IconX,
 } from "@tabler/icons-react";
+import {
+  createFileRoute,
+  Link,
+  notFound,
+  useNavigate,
+} from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useStore } from "zustand";
