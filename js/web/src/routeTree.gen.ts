@@ -14,6 +14,7 @@ import { Route as DashboardRouteRouteImport } from './routes/dashboard/route'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as SearchRouteImport } from './routes/search'
 import { Route as SettingsRouteImport } from './routes/settings'
+import { Route as TermsRouteImport } from './routes/terms'
 import { Route as VideosRouteImport } from './routes/videos'
 import { Route as UserIndexRouteImport } from './routes/$user/index'
 import { Route as ChatPopoutUserRouteImport } from './routes/chat-popout.$user'
@@ -69,6 +70,11 @@ const SearchRoute = SearchRouteImport.update({
 const SettingsRoute = SettingsRouteImport.update({
   id: '/settings',
   path: '/settings',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const TermsRoute = TermsRouteImport.update({
+  id: '/terms',
+  path: '/terms',
   getParentRoute: () => rootRouteImport,
 } as any)
 const VideosRoute = VideosRouteImport.update({
@@ -235,6 +241,7 @@ export interface FileRoutesByFullPath {
   '/login': typeof LoginRoute
   '/search': typeof SearchRoute
   '/settings': typeof SettingsRouteWithChildren
+  '/terms': typeof TermsRoute
   '/videos': typeof VideosRoute
   '/chat-popout/$user': typeof ChatPopoutUserRoute
   '/dashboard/upload': typeof DashboardUploadRoute
@@ -271,6 +278,7 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/login': typeof LoginRoute
   '/search': typeof SearchRoute
+  '/terms': typeof TermsRoute
   '/videos': typeof VideosRoute
   '/chat-popout/$user': typeof ChatPopoutUserRoute
   '/dashboard/upload': typeof DashboardUploadRoute
@@ -310,6 +318,7 @@ export interface FileRoutesById {
   '/login': typeof LoginRoute
   '/search': typeof SearchRoute
   '/settings': typeof SettingsRouteWithChildren
+  '/terms': typeof TermsRoute
   '/videos': typeof VideosRoute
   '/chat-popout/$user': typeof ChatPopoutUserRoute
   '/dashboard/upload': typeof DashboardUploadRoute
@@ -350,6 +359,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/search'
     | '/settings'
+    | '/terms'
     | '/videos'
     | '/chat-popout/$user'
     | '/dashboard/upload'
@@ -386,6 +396,7 @@ export interface FileRouteTypes {
     | '/'
     | '/login'
     | '/search'
+    | '/terms'
     | '/videos'
     | '/chat-popout/$user'
     | '/dashboard/upload'
@@ -424,6 +435,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/search'
     | '/settings'
+    | '/terms'
     | '/videos'
     | '/chat-popout/$user'
     | '/dashboard/upload'
@@ -463,6 +475,7 @@ export interface RootRouteChildren {
   LoginRoute: typeof LoginRoute
   SearchRoute: typeof SearchRoute
   SettingsRoute: typeof SettingsRouteWithChildren
+  TermsRoute: typeof TermsRoute
   VideosRoute: typeof VideosRoute
   ChatPopoutUserRoute: typeof ChatPopoutUserRoute
   UserIndexRoute: typeof UserIndexRoute
@@ -508,6 +521,13 @@ declare module '@tanstack/react-router' {
       path: '/settings'
       fullPath: '/settings'
       preLoaderRoute: typeof SettingsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/terms': {
+      id: '/terms'
+      path: '/terms'
+      fullPath: '/terms'
+      preLoaderRoute: typeof TermsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/videos': {
@@ -802,6 +822,7 @@ const rootRouteChildren: RootRouteChildren = {
   LoginRoute: LoginRoute,
   SearchRoute: SearchRoute,
   SettingsRoute: SettingsRouteWithChildren,
+  TermsRoute: TermsRoute,
   VideosRoute: VideosRoute,
   ChatPopoutUserRoute: ChatPopoutUserRoute,
   UserIndexRoute: UserIndexRoute,

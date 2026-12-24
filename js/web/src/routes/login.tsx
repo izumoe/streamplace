@@ -1,4 +1,4 @@
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "../components/ui/button";
@@ -153,6 +153,14 @@ function LoginPage() {
         >
           {submitting ? t("redirecting") : t("continue")}
         </Button>
+
+        <p className="text-center text-xs text-(--color-fg-muted)">
+          By signing in, you agree to the{" "}
+          <Link to="/terms" className="underline hover:text-(--color-fg)">
+            Terms &amp; Acceptable Use
+          </Link>
+          .
+        </p>
       </form>
     </div>
   );

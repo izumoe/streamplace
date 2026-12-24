@@ -25,16 +25,16 @@ import { cn } from "@/lib/utils";
 import { formatHandle } from "@streamplace/core";
 import { Link } from "@tanstack/react-router";
 import {
-  Check,
-  Code2,
-  Download,
-  Ellipsis,
-  ExternalLink,
-  Heart,
-  Link2,
-  Send,
-  Share2,
-} from "lucide-react";
+  IconCheck,
+  IconCode,
+  IconDots,
+  IconDownload,
+  IconExternalLink,
+  IconHeart,
+  IconLink,
+  IconSend,
+  IconShare2,
+} from "@tabler/icons-react";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { place } from "streamplace";
@@ -129,15 +129,15 @@ export function VodWatchHeader({
   const shareItems = (
     <>
       {canNativeShare && (
-        <ShareAction icon={Share2} onClick={nativeShare}>
+        <ShareAction icon={IconShare2} onClick={nativeShare}>
           {t("share-more-options")}
         </ShareAction>
       )}
-      <ShareAction icon={Send} onClick={shareToBluesky}>
+      <ShareAction icon={IconSend} onClick={shareToBluesky}>
         {t("share-to-bluesky")}
       </ShareAction>
       <ShareAction
-        icon={copied === "link" ? Check : Link2}
+        icon={copied === "link" ? IconCheck : IconLink}
         onClick={() => copy(shareLinks.pageUrl, "link")}
       >
         {copied === "link" ? t("share-copied") : t("share-copy-link")}
@@ -146,12 +146,12 @@ export function VodWatchHeader({
   );
 
   return (
-    <section className="mx-auto mt-5 max-w-350 px-4 pb-8 sm:px-6">
+    <section className="mx-auto mt-3 max-w-350 px-3.5 pb-6 sm:mt-4 sm:px-6">
       <div className="max-w-4xl">
-        <h2 className="font-display text-xl leading-tight font-semibold text-(--color-fg) sm:text-2xl">
+        <h2 className="font-display text-base leading-tight font-semibold text-(--color-fg) sm:text-xl">
           {title}
         </h2>
-        <p className="mt-1.5 text-sm text-(--color-fg-muted)">
+        <p className="mt-1 text-xs text-(--color-fg-muted) sm:text-sm">
           {t("views-count", { count: viewCount })}
           {createdAt && (
             <>
@@ -205,7 +205,7 @@ export function VodWatchHeader({
             disabled={like.loading}
             onClick={like.toggle}
           >
-            <Heart className={cn(like.liked && "fill-current")} />
+            <IconHeart stroke={1.8} className={cn(like.liked && "fill-current")} />
             <span className="tabular-nums">{like.count}</span>
           </Button>
 
@@ -219,23 +219,27 @@ export function VodWatchHeader({
                 })}
                 aria-label={t("share-video")}
               >
-                <Share2 />
+                <IconShare2 stroke={1.8} />
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="min-w-52">
                 <DropdownMenuGroup>
                   <DropdownMenuLabel>{t("share-video")}</DropdownMenuLabel>
                   {canNativeShare && (
                     <DropdownMenuItem onClick={nativeShare}>
-                      <Share2 /> {t("share-more-options")}
+                      <IconShare2 stroke={1.8} /> {t("share-more-options")}
                     </DropdownMenuItem>
                   )}
                   <DropdownMenuItem onClick={shareToBluesky}>
-                    <Send /> {t("share-to-bluesky")}
+                    <IconSend stroke={1.8} /> {t("share-to-bluesky")}
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     onClick={() => copy(shareLinks.pageUrl, "link")}
                   >
-                    {copied === "link" ? <Check /> : <Link2 />}
+                    {copied === "link" ? (
+                      <IconCheck stroke={1.8} />
+                    ) : (
+                      <IconLink stroke={1.8} />
+                    )}
                     {copied === "link"
                       ? t("share-copied")
                       : t("share-copy-link")}
@@ -256,7 +260,7 @@ export function VodWatchHeader({
                     className="rounded-full"
                     aria-label={t("share-video")}
                   >
-                    <Share2 />
+                    <IconShare2 stroke={1.8} />
                   </Button>
                 }
               />
@@ -284,13 +288,13 @@ export function VodWatchHeader({
               })}
               aria-label={t("more-actions")}
             >
-              <Ellipsis />
+              <IconDots stroke={1.8} />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="min-w-52">
               <DropdownMenuGroup>
                 <DropdownMenuLabel>{t("video-tools")}</DropdownMenuLabel>
                 <DropdownMenuItem disabled={downloading} onClick={onDownload}>
-                  <Download /> {t("download-video")}
+                  <IconDownload stroke={1.8} /> {t("download-video")}
                 </DropdownMenuItem>
               </DropdownMenuGroup>
               <DropdownMenuSeparator />
@@ -299,7 +303,11 @@ export function VodWatchHeader({
                 <DropdownMenuItem
                   onClick={() => copy(shareLinks.embedUrl, "embed-url")}
                 >
-                  {copied === "embed-url" ? <Check /> : <ExternalLink />}
+                  {copied === "embed-url" ? (
+                    <IconCheck stroke={1.8} />
+                  ) : (
+                    <IconExternalLink stroke={1.8} />
+                  )}
                   {copied === "embed-url"
                     ? t("share-copied")
                     : t("share-copy-embed-url")}
@@ -307,7 +315,11 @@ export function VodWatchHeader({
                 <DropdownMenuItem
                   onClick={() => copy(shareLinks.embedCode, "embed-code")}
                 >
-                  {copied === "embed-code" ? <Check /> : <Code2 />}
+                  {copied === "embed-code" ? (
+                    <IconCheck stroke={1.8} />
+                  ) : (
+                    <IconCode stroke={1.8} />
+                  )}
                   {copied === "embed-code"
                     ? t("share-copied")
                     : t("share-copy-embed-code")}
@@ -349,7 +361,7 @@ function ShareAction({
   onClick,
   children,
 }: {
-  icon: typeof Share2;
+  icon: typeof IconShare2;
   onClick: () => void;
   children: React.ReactNode;
 }) {
@@ -362,7 +374,7 @@ function ShareAction({
           className="h-11 w-full justify-start gap-3 px-3"
           onClick={onClick}
         >
-          <Icon className="size-5" />
+          <Icon stroke={1.8} className="size-5" />
           {children}
         </Button>
       }

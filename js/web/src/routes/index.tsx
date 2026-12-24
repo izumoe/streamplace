@@ -20,21 +20,21 @@ function HomePage() {
   if (streams === undefined && isLoading) {
     return (
       <div
-        className="mx-auto max-w-[1600px] px-4 py-6"
+        className="mx-auto max-w-[1600px] px-3.5 py-4 sm:px-5 sm:py-5"
         role="status"
         aria-label={t("loading")}
       >
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4">
           {Array.from({ length: 4 }).map((_, i) => (
             <div
               key={i}
               aria-hidden="true"
-              className="animate-pulse rounded-xl border border-(--color-border) bg-(--color-bg-elevated)"
+              className="flex animate-pulse flex-row items-start gap-3 sm:flex-col sm:gap-2.5"
             >
-              <div className="aspect-video rounded-t-xl bg-(--color-bg-overlay)" />
-              <div className="space-y-2 p-3">
-                <div className="h-4 w-3/4 rounded bg-(--color-bg-overlay)" />
-                <div className="h-3 w-1/2 rounded bg-(--color-bg-overlay)" />
+              <div className="aspect-video w-36 shrink-0 rounded-lg bg-(--color-surface-elevated) sm:w-full sm:rounded-xl" />
+              <div className="min-w-0 flex-1 space-y-2 pt-1 sm:w-full sm:pt-0">
+                <div className="h-3.5 w-3/4 rounded bg-(--color-surface-elevated)" />
+                <div className="h-3 w-1/2 rounded bg-(--color-surface-elevated)" />
               </div>
             </div>
           ))}
@@ -44,10 +44,10 @@ function HomePage() {
   }
 
   return (
-    <div className="mx-auto max-w-[1600px] px-4 py-6">
+    <div className="mx-auto max-w-[1600px] px-3.5 py-4 sm:px-5 sm:py-5">
       {error && !streams && (
         <div
-          className="mb-8 rounded-lg border border-(--color-border) bg-(--color-bg-elevated) p-4 text-sm text-(--color-fg-muted)"
+          className="mb-6 rounded-lg border border-(--color-border) bg-(--color-surface) p-4 text-sm text-(--color-fg-muted)"
           role="alert"
         >
           <div>{t("could-not-load-streams")}</div>
@@ -63,9 +63,9 @@ function HomePage() {
       )}
 
       {streams && streams.length > 0 && (
-        <div className="mb-8 flex items-center gap-2.5">
-          <div className="h-2.5 w-2.5 rounded-full bg-red-500 shadow-[0_0_0_4px_var(--color-bg)]" />
-          <h2 className="font-display text-2xl font-semibold text-(--color-fg)">
+        <div className="mb-4 flex items-center gap-2">
+          <div className="h-2 w-2 rounded-full bg-(--color-live)" />
+          <h2 className="font-display text-lg font-semibold text-(--color-fg) sm:text-xl">
             {t("live-now-count", { count: streams.length })}
           </h2>
         </div>
@@ -298,7 +298,7 @@ function HomePage() {
       )}
 
       {streams && streams.length > 0 && (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4">
           {streams.map((stream) => (
             <StreamCard
               key={stream.uri}

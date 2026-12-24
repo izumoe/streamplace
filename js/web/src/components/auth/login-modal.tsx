@@ -234,6 +234,18 @@ export function LoginModal() {
                 {t("continue")}
               </Button>
             </div>
+
+            <p className="pt-1 text-center text-xs text-(--color-fg-muted)">
+              By signing in, you agree to the{" "}
+              <a
+                href="/terms"
+                onClick={closeLoginModal}
+                className="underline hover:text-(--color-fg)"
+              >
+                Terms &amp; Acceptable Use
+              </a>
+              .
+            </p>
           </form>
         )}
       </DialogContent>

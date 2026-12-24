@@ -32,8 +32,8 @@ type VodComment struct {
 // decodeRecord decodes the stored comment CBOR, truncating overly long text
 // to the same 300-grapheme cap the views enforce.
 func (c *VodComment) decodeRecord() (*glex.LexiconTypeDecoder, error) {
-	var msg placestream.VodComment
-	if err := glex.DecodeCBOR(*c.Comment, &msg); err != nil {
+	msg, err := decodeCBORForJSON[placestream.VodComment](*c.Comment)
+	if err != nil {
 		return nil, fmt.Errorf("error decoding comment: %w", err)
 	}
 	if uniseg.GraphemeClusterCount(msg.Text) > 300 {
@@ -44,7 +44,7 @@ func (c *VodComment) decodeRecord() (*glex.LexiconTypeDecoder, error) {
 		}
 		msg.Text = result.String()
 	}
-	return &glex.LexiconTypeDecoder{Val: &msg}, nil
+	return &glex.LexiconTypeDecoder{Val: msg}, nil
 }
 
 func (c *VodComment) author() appbsky.ActorDefs_ProfileViewBasic {

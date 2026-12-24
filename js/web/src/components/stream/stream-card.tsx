@@ -1,18 +1,10 @@
-// Stream card for the home feed. Web-native Tailwind port of
-// js/app/components/home/cards.tsx (which uses LiquidGlassView,
-// expo-image, and React Native). Shows thumbnail, viewer count,
-// avatar, title, handle, activity label, and tags. Links to /$user.
+// Stream card for the home feed. Horizontal row on mobile, compact vertical
+// card on sm+. Shows thumbnail, LIVE badge, viewer count, avatar (sm+),
+// title, handle, and optional activity label. Links to /$user.
 
 import { formatHandle, formatHandleWithAt } from "@streamplace/core";
 import { Link } from "@tanstack/react-router";
-import {
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type CSSProperties,
-} from "react";
+import { useMemo, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 import { place } from "streamplace";
 import { getDidAccentColor } from "../../lib/color";
@@ -31,18 +23,6 @@ const ACTIVITY_I18N_KEYS: Record<string, string> = {
   fitness: "activity-fitness",
   sports: "activity-sports",
 };
-
-function displayTag(tag: string): string {
-  if (tag.startsWith("lang:")) {
-    try {
-      const langNames = new Intl.DisplayNames(["en"], { type: "language" });
-      return langNames.of(tag.slice(5)) ?? tag;
-    } catch {
-      return tag;
-    }
-  }
-  return tag;
-}
 
 export function getStreamActivity(
   record: place.stream.livestream.Main,
@@ -72,7 +52,6 @@ export function StreamCard({ stream, avatarUrl }: StreamCardProps) {
   const user = formatHandle(stream.author);
   const title = record.title || t("default-stream-title");
   const activity = getStreamActivity(record, t);
-  const tags = record.tags ?? [];
   const viewers = stream.viewerCount?.count;
   const handleWithAt = formatHandleWithAt(stream.author);
 
@@ -82,73 +61,15 @@ export function StreamCard({ stream, avatarUrl }: StreamCardProps) {
     [stream.author.did],
   );
 
-  // Bounds-measuring one-row tag layout. Same approach as the app's
-  // StreamCard: each item reports its measured width via a ref, and
-  // we compute how many tags fit in the row's available width. Items
-  // past the limit are not rendered, so the row is always exactly
-  // one line tall. Widths are reset when activity or tags change;
-  // rowWidth is re-measured via ResizeObserver when the card resizes.
-  const tagsRowRef = useRef<HTMLDivElement>(null);
-  const [rowWidth, setRowWidth] = useState(0);
-  const [itemWidths, setItemWidths] = useState<Record<string, number>>({});
-
-  const tagsKey = useMemo(() => tags.join(","), [tags]);
-
-  useEffect(() => {
-    setItemWidths({});
-  }, [activity, tagsKey]);
-
-  useLayoutEffect(() => {
-    const el = tagsRowRef.current;
-    if (!el) return;
-    const update = () => setRowWidth(el.offsetWidth);
-    update();
-    const observer = new ResizeObserver(update);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
-
-  const visibleTagCount = useMemo(() => {
-    if (rowWidth === 0) return tags.length;
-    const activityW = activity ? (itemWidths["activity"] ?? 0) : 0;
-    let used = activityW;
-    let count = 0;
-    for (let i = 0; i < tags.length; i++) {
-      const w = itemWidths[`tag-${i}`];
-      if (w === undefined) {
-        // Not measured yet
-        count++;
-        continue;
-      }
-      const gap = used > 0 ? 6 : 0; // matches gap-1.5 (0.375rem = 6px)
-      // Strict < (not <=) so a tag that fits with exactly 0px to spare
-      // doesn't get clipped mid-word by the row's overflow-hidden.
-      if (used + gap + w < rowWidth) {
-        used += gap + w;
-        count++;
-      } else {
-        break;
-      }
-    }
-    return count;
-  }, [rowWidth, itemWidths, tags, activity]);
-
-  // Ref callback for measuring an item's width
-  const measureItem = (key: string, el: HTMLElement | null) => {
-    if (el && el.offsetWidth > 0 && el.offsetWidth !== itemWidths[key]) {
-      setItemWidths((prev) => ({ ...prev, [key]: el.offsetWidth }));
-    }
-  };
-
   return (
     <Link
       to="/$user"
       params={{ user }}
-      className="group flex flex-col focus-visible:rounded-xl focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-(--color-accent)"
+      className="group flex flex-row items-start gap-3 focus-visible:rounded-xl focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-(--color-primary) sm:flex-col sm:gap-0"
     >
       {/* Thumbnail */}
       <div
-        className="outline-border/40 relative aspect-video overflow-clip rounded-xl bg-black ring-0 outline transition-[border-radius,box-shadow] duration-200 group-hover:rounded-md group-hover:ring-4"
+        className="relative aspect-video w-36 shrink-0 overflow-clip rounded-lg bg-black ring-0 outline outline-(--color-border) transition-[border-radius,box-shadow] duration-200 group-hover:ring-2 sm:w-full sm:rounded-xl"
         style={{ "--tw-ring-color": borderColor } as CSSProperties}
       >
         <img
@@ -167,23 +88,23 @@ export function StreamCard({ stream, avatarUrl }: StreamCardProps) {
             (e.currentTarget as HTMLImageElement).style.visibility = "hidden";
           }}
         />
-        {/* Live dot */}
-        <div className="absolute top-2 left-2 flex items-center gap-1.5 rounded bg-red-600 px-2 py-0.5 text-xs font-semibold text-white uppercase">
-          <div className="h-1.5 w-1.5 rounded-full bg-white" />
+        {/* Live badge */}
+        <div className="absolute top-1.5 left-1.5 flex items-center gap-1 rounded bg-(--color-live) px-1.5 py-0.5 text-[10px] leading-none font-semibold text-white uppercase sm:top-2 sm:left-2">
+          <div className="size-1.5 rounded-full bg-white" />
           {t("live-badge")}
         </div>
         {/* Viewer count */}
         {isPositiveCount(viewers) && (
-          <div className="absolute top-2 right-2 rounded bg-black/60 px-2 py-0.5 text-xs font-medium text-white backdrop-blur-sm">
+          <div className="absolute bottom-1.5 left-1.5 rounded bg-black/70 px-1.5 py-0.5 font-mono text-[11px] leading-none font-medium text-white tabular-nums backdrop-blur-sm sm:bottom-2 sm:left-2">
             {formatViewers(viewers)}
           </div>
         )}
       </div>
 
       {/* Content */}
-      <div className="mt-3 flex items-start gap-3">
-        {/* Avatar */}
-        <div className="h-9 w-9 shrink-0 overflow-hidden rounded-full border border-(--color-border) bg-(--color-bg-overlay)">
+      <div className="flex min-w-0 flex-1 items-start gap-2.5 pt-0.5 sm:mt-2.5 sm:w-full sm:pt-0">
+        {/* Avatar (desktop/tablet grid only) */}
+        <div className="hidden h-8 w-8 shrink-0 overflow-hidden rounded-full border border-(--color-border) bg-(--color-surface-elevated) sm:block">
           {avatarUrl ? (
             <img
               src={avatarUrl}
@@ -202,36 +123,13 @@ export function StreamCard({ stream, avatarUrl }: StreamCardProps) {
 
         {/* Text */}
         <div className="min-w-0 flex-1">
-          <div className="truncate text-sm font-medium text-(--color-fg) transition-colors group-hover:text-(--color-accent)">
+          <div className="line-clamp-2 text-[13px] leading-snug font-semibold text-(--color-fg) transition-colors group-hover:text-(--color-primary) sm:text-sm">
             {title}
           </div>
-          <div className="truncate text-sm text-(--color-fg-muted)">
+          <div className="mt-0.5 truncate text-xs text-(--color-fg-muted)">
             {handleWithAt}
+            {activity ? ` · ${activity}` : ""}
           </div>
-          {(activity || tags.length > 0) && (
-            <div
-              ref={tagsRowRef}
-              className="mt-0.5 flex items-center gap-1.5 overflow-hidden whitespace-nowrap"
-            >
-              {activity && (
-                <span
-                  ref={(el) => measureItem("activity", el)}
-                  className="shrink-0 truncate text-xs text-(--color-fg-muted)"
-                >
-                  {activity}
-                </span>
-              )}
-              {tags.slice(0, visibleTagCount).map((tag, index) => (
-                <span
-                  key={tag}
-                  ref={(el) => measureItem(`tag-${index}`, el)}
-                  className="shrink-0 truncate rounded-full border border-(--color-border) bg-(--color-bg-overlay) px-2 py-0.5 text-xs text-(--color-fg-subtle)"
-                >
-                  {displayTag(tag)}
-                </span>
-              ))}
-            </div>
-          )}
         </div>
       </div>
     </Link>

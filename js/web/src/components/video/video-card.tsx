@@ -4,6 +4,7 @@
 // /$user/vod/:tid.
 
 import { formatHandle, formatHandleWithAt } from "@streamplace/core";
+import { IconVideo } from "@tabler/icons-react";
 import { Link } from "@tanstack/react-router";
 import type { CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
@@ -20,9 +21,13 @@ import {
 export function VideoCard({
   video,
   avatarUrl,
+  hideAvatar = false,
+  compact = false,
 }: {
   video: VideoView;
   avatarUrl?: string;
+  hideAvatar?: boolean;
+  compact?: boolean;
 }) {
   const { t } = useTranslation("common");
   const record = video.record as place.stream.video.Main;
@@ -40,11 +45,19 @@ export function VideoCard({
     <Link
       to="/$user/video/$tid"
       params={{ user, tid }}
-      className="group flex flex-col gap-2"
+      className={
+        compact
+          ? "group flex flex-row items-start gap-2.5 focus-visible:rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-(--color-primary)"
+          : "group flex flex-row items-start gap-3 focus-visible:rounded-xl focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-(--color-primary) sm:flex-col sm:gap-2"
+      }
     >
       {/* Thumbnail */}
       <div
-        className="outline-border/40 relative aspect-video overflow-clip rounded-xl bg-black ring-0 outline transition-[border-radius,box-shadow] duration-200 group-hover:rounded-md group-hover:ring-4"
+        className={
+          compact
+            ? "relative aspect-video w-32 shrink-0 overflow-clip rounded-lg bg-black ring-0 outline outline-(--color-border) transition-[border-radius,box-shadow] duration-200 group-hover:ring-2"
+            : "relative aspect-video w-36 shrink-0 overflow-clip rounded-lg bg-black ring-0 outline outline-(--color-border) transition-[border-radius,box-shadow] duration-200 group-hover:ring-2 sm:w-full sm:rounded-xl"
+        }
         style={{ "--tw-ring-color": ringColor } as CSSProperties}
       >
         {thumbnailUrl ? (
@@ -55,55 +68,53 @@ export function VideoCard({
           />
         ) : (
           <div className="absolute inset-0 flex items-center justify-center text-(--color-fg-muted)">
-            <svg
-              className="h-8 w-8 opacity-40"
-              fill="none"
-              viewBox="0 0 24 24"
-              stroke="currentColor"
-              strokeWidth={1.5}
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                d="m15.75 10.5 4.72-4.72a.75.75 0 0 1 1.28.53v11.38a.75.75 0 0 1-1.28.53l-4.72-4.72M4.5 18.75h9a2.25 2.25 0 0 0 2.25-2.25v-9a2.25 2.25 0 0 0-2.25-2.25h-9A2.25 2.25 0 0 0 2.25 7.5v9a2.25 2.25 0 0 0 2.25 2.25Z"
-              />
-            </svg>
+            <IconVideo stroke={1.6} className="size-7 opacity-40" />
           </div>
         )}
         {duration && (
-          <div className="absolute right-1.5 bottom-1.5 rounded bg-black/80 px-1.5 py-0.5 text-xs font-medium text-white tabular-nums">
+          <div className="absolute right-1.5 bottom-1.5 rounded bg-black/80 px-1.5 py-0.5 font-mono text-[11px] leading-none font-medium text-white tabular-nums">
             {duration}
           </div>
         )}
       </div>
 
       {/* Metadata */}
-      <div className="flex items-start gap-2.5 px-0.5">
-        <div className="h-8 w-8 shrink-0 overflow-hidden rounded-full border border-(--color-border) bg-(--color-bg-elevated)">
-          {avatarUrl ? (
-            <img
-              src={avatarUrl}
-              alt=""
-              className="h-full w-full object-cover"
-              onError={(e) => {
-                (e.currentTarget as HTMLImageElement).style.display = "none";
-              }}
-            />
-          ) : (
-            <div className="flex h-full w-full items-center justify-center text-xs font-medium text-(--color-fg-muted)">
-              {user[0]?.toUpperCase() ?? "?"}
-            </div>
-          )}
-        </div>
+      <div
+        className={
+          compact
+            ? "flex min-w-0 flex-1 items-start pt-0.5"
+            : "flex min-w-0 flex-1 items-start gap-2.5 pt-0.5 sm:w-full sm:px-0.5 sm:pt-0"
+        }
+      >
+        {!hideAvatar && !compact && (
+          <div className="hidden h-8 w-8 shrink-0 overflow-hidden rounded-full border border-(--color-border) bg-(--color-surface-elevated) sm:block">
+            {avatarUrl ? (
+              <img
+                src={avatarUrl}
+                alt=""
+                className="h-full w-full object-cover"
+                onError={(e) => {
+                  (e.currentTarget as HTMLImageElement).style.display = "none";
+                }}
+              />
+            ) : (
+              <div className="flex h-full w-full items-center justify-center text-xs font-medium text-(--color-fg-muted)">
+                {user[0]?.toUpperCase() ?? "?"}
+              </div>
+            )}
+          </div>
+        )}
         <div className="min-w-0 flex-1">
-          <div className="line-clamp-2 text-sm leading-tight font-semibold text-(--color-fg)">
+          <div className="line-clamp-2 text-[13px] leading-snug font-semibold text-(--color-fg) transition-colors group-hover:text-(--color-primary) sm:text-sm">
             {title}
           </div>
-          <div className="mt-0.5 truncate text-sm text-(--color-fg-muted)">
-            {formatHandleWithAt(author)}
-          </div>
+          {!hideAvatar && (
+            <div className="mt-0.5 truncate text-xs text-(--color-fg-muted)">
+              {formatHandleWithAt(author)}
+            </div>
+          )}
           {(isPositiveCount(viewCount) || isPositiveCount(likeCount)) && (
-            <div className="text-xs text-(--color-fg-muted)">
+            <div className="mt-0.5 text-xs text-(--color-fg-muted)">
               {isPositiveCount(viewCount) &&
                 t("views-count", { count: viewCount })}
               {isPositiveCount(viewCount) &&

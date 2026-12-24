@@ -15,6 +15,12 @@ import { SidebarProvider } from "./ui/sidebar";
 const { warnings } = vi.hoisted(() => ({
   warnings: vi.spyOn(console, "warn").mockImplementation(() => {}),
 }));
+vi.mock("../hooks/use-live-users", () => ({
+  useLiveUsers: () => ({ data: [] }),
+}));
+vi.mock("../hooks/use-avatars", () => ({
+  default: () => ({}),
+}));
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));

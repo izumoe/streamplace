@@ -15,7 +15,12 @@ import { EditorContent, ReactRenderer, useEditor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import { exitSuggestion, Suggestion } from "@tiptap/suggestion";
 import type { SkinTone } from "frimousse";
-import { Reply, Smile, X } from "lucide-react";
+import {
+  IconCornerUpLeft,
+  IconMoodSmile,
+  IconSettings,
+  IconX,
+} from "@tabler/icons-react";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
@@ -33,6 +38,7 @@ import {
 } from "../../lib/emoji-data";
 import { useSession } from "../../lib/session";
 import { useStore as useAppStore } from "../../lib/store";
+import { useUserProfile } from "../../lib/store/hooks";
 import { Button } from "../ui/button";
 import { EmojiList } from "./emoji-list";
 import { EmojiPicker } from "./emoji-picker";
@@ -558,18 +564,18 @@ export function ChatInput({
     [editor],
   );
 
+  const userProfile = useUserProfile();
+  const handleWithAt = userProfile ? formatHandleWithAt(userProfile) : null;
+
   if (!isAuthed) {
     return (
-      <div className="py-2 text-center text-sm text-(--color-fg-muted)">
-        <Button
-          type="button"
-          variant="muted"
-          onClick={() => useAppStore.getState().openLoginModal()}
-          className="text-lg font-medium text-(--color-accent) hover:underline"
-        >
-          {t("chat-log-in-to")}
-        </Button>
-      </div>
+      <button
+        type="button"
+        onClick={() => useAppStore.getState().openLoginModal()}
+        className="w-full rounded-lg border border-(--color-border) bg-(--color-bg) py-2 text-sm font-medium text-(--color-fg) transition-colors hover:border-(--color-border-strong) hover:bg-(--color-surface-hover)"
+      >
+        {t("chat-log-in-to")}
+      </button>
     );
   }
 
@@ -578,10 +584,13 @@ export function ChatInput({
   return (
     <div>
       {replyToMessage && (
-        <div className="mb-1 flex items-center gap-2 rounded border border-(--color-border) bg-(--color-bg-overlay) px-2 py-1 text-xs">
-          <Reply className="h-3 w-3 shrink-0 text-(--color-fg-muted)" />
+        <div className="flex items-center gap-2 rounded-t-lg border border-b-0 border-(--color-border) bg-(--color-surface-elevated) px-2.5 py-1 text-xs">
+          <IconCornerUpLeft
+            stroke={1.8}
+            className="size-3 shrink-0 text-(--color-fg-muted)"
+          />
           <span className="min-w-0 flex-1 truncate text-(--color-fg-muted)">
-            <span className="font-medium">
+            <span className="font-medium text-(--color-fg)">
               {t("chat-replying-to", {
                 handle: formatHandle(replyToMessage.author),
               })}
@@ -595,11 +604,11 @@ export function ChatInput({
               store.setState((s) => ({ ...s, replyToMessage: null }))
             }
             variant="ghost"
-            size="icon-touch"
+            size="icon-xs"
             aria-label={t("close")}
             className="-mr-1 shrink-0 text-(--color-fg-muted) hover:text-(--color-fg)"
           >
-            <X className="h-3 w-3" />
+            <IconX stroke={1.8} className="size-3" />
           </Button>
         </div>
       )}
@@ -609,35 +618,67 @@ export function ChatInput({
           e.preventDefault();
           onSubmit();
         }}
-        className="flex items-end gap-2"
       >
-        <div className="relative min-w-0 flex-1 rounded-lg border border-(--color-border) bg-(--color-bg) focus-within:border-(--color-accent)">
-          {editor && <EditorContent editor={editor} />}
-
-          {textLength > 200 && (
-            <span
-              className={`pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 text-[10px] tabular-nums ${textLength >= MAX_LENGTH ? "text-(--color-danger)" : "text-(--color-fg-subtle)"}`}
-            >
-              {MAX_LENGTH - textLength}
-            </span>
-          )}
+        <div
+          className={`relative flex items-end border border-(--color-border) bg-(--color-bg) focus-within:border-(--color-primary) focus-within:ring-2 focus-within:ring-(--color-primary-soft) ${
+            replyToMessage ? "rounded-b-lg" : "rounded-lg"
+          }`}
+        >
+          <div className="min-w-0 flex-1">
+            {editor && <EditorContent editor={editor} />}
+          </div>
+          <button
+            ref={smileButtonRef}
+            type="button"
+            className="mr-1.5 mb-1.5 flex size-7 shrink-0 items-center justify-center rounded-md text-(--color-fg-muted) transition-colors hover:bg-(--color-surface-hover) hover:text-(--color-fg)"
+            aria-label={t("chat-insert-emoji")}
+            onClick={() => setEmojiOpen((o) => !o)}
+          >
+            <IconMoodSmile stroke={1.8} className="size-4" />
+          </button>
         </div>
 
-        <Button
-          ref={smileButtonRef}
-          type="button"
-          variant="ghost"
-          size="icon"
-          className="h-9 w-9 shrink-0"
-          aria-label={t("chat-insert-emoji")}
-          onClick={() => setEmojiOpen((o) => !o)}
-        >
-          <Smile className="h-4 w-4" />
-        </Button>
+        <div className="mt-2 flex items-center justify-between gap-2">
+          <div className="min-w-0 flex-1">
+            {textLength > 200 ? (
+              <span
+                className={`font-mono text-xs tabular-nums ${
+                  textLength >= MAX_LENGTH
+                    ? "text-(--color-danger)"
+                    : "text-(--color-warning)"
+                }`}
+              >
+                {textLength}/{MAX_LENGTH}
+              </span>
+            ) : (
+              handleWithAt && (
+                <div className="flex min-w-0 items-center gap-1.5 text-xs text-(--color-fg-muted)">
+                  <span className="size-1.5 shrink-0 rounded-full bg-(--color-primary)" />
+                  <span className="truncate">{handleWithAt}</span>
+                </div>
+              )
+            )}
+          </div>
 
-        <Button type="submit" size="lg" disabled={sending || textLength === 0}>
-          {sending ? "..." : t("chat-send-button")}
-        </Button>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <a
+              href="/settings/chat-profile"
+              aria-label={t("chat-settings", { defaultValue: "Chat settings" })}
+              title={t("chat-settings", { defaultValue: "Chat settings" })}
+              className="flex size-7 items-center justify-center rounded-md text-(--color-fg-muted) transition-colors hover:bg-(--color-surface-hover) hover:text-(--color-fg)"
+            >
+              <IconSettings stroke={1.8} className="size-4" />
+            </a>
+            <Button
+              type="submit"
+              size="sm"
+              className="h-7 rounded-full px-3.5 text-xs font-semibold"
+              disabled={sending || textLength === 0}
+            >
+              {sending ? "..." : t("chat-send-button")}
+            </Button>
+          </div>
+        </div>
       </form>
 
       {emojiOpen && (

@@ -21,13 +21,16 @@ export function useLiveUsers() {
   }, [anonPDSAgent, streamplaceUrl]);
 
   return useQuery({
-    queryKey: ["liveUsers"],
+    queryKey: ["liveUsers", streamplaceUrl],
     queryFn: async (): Promise<LivestreamView[]> => {
       const agent = await getAgent();
       const result = await agent.client.call(place.stream.live.getLiveUsers, {
         limit: 50,
       });
-      return (result.streams ?? []) as LivestreamView[];
+      const streams = (result.streams ?? []) as LivestreamView[];
+      return [...streams].sort(
+        (a, b) => (b.viewerCount?.count ?? 0) - (a.viewerCount?.count ?? 0),
+      );
     },
     refetchInterval: REFETCH_INTERVAL,
     refetchIntervalInBackground: false,

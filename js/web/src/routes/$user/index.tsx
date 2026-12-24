@@ -16,12 +16,17 @@ import {
   SheetTitle,
   SheetTrigger,
 } from "@/components/ui/sheet";
+import { VideoCard } from "@/components/video/video-card";
 import { useFullscreen } from "@/contexts/fullscreen-context";
 import useAvatars from "@/hooks/use-avatars";
 import { useBio } from "@/hooks/use-bio";
+import { useFollow } from "@/hooks/use-follow";
 import { useLivenessState } from "@/hooks/use-liveness-state";
 import { useLivestreamStore } from "@/hooks/use-livestream-store";
 import { useStreamAvatar } from "@/hooks/use-stream-avatar";
+import { useToast } from "@/hooks/use-toast";
+import { useVideoList } from "@/hooks/use-video-list";
+import { useSession } from "@/lib/session";
 import { useStreamplaceUrl } from "@/lib/store/hooks";
 import type { LivestreamStore } from "@streamplace/core";
 import {
@@ -36,13 +41,15 @@ import {
   useNavigate,
 } from "@tanstack/react-router";
 import {
-  ExternalLink,
-  House,
-  Info,
-  MessageCircle,
-  Search,
-  X,
-} from "lucide-react";
+  IconCheck,
+  IconChevronDown,
+  IconExternalLink,
+  IconHome,
+  IconMessageCircle,
+  IconPlus,
+  IconSearch,
+  IconX,
+} from "@tabler/icons-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useStore } from "zustand";
@@ -82,14 +89,14 @@ function StreamPage() {
           search={{ q: undefined }}
           className={buttonVariants({ variant: "default", size: "lg" })}
         >
-          <Search />
+          <IconSearch stroke={1.8} />
           {t("search-for-streamers")}
         </Link>
         <Link
           to="/"
           className={buttonVariants({ variant: "outline", size: "lg" })}
         >
-          <House />
+          <IconHome stroke={1.8} />
           {t("nav-home")}
         </Link>
       </CreatorState>
@@ -185,6 +192,7 @@ function StreamBody({
   );
   const teleportProfiles = useAvatars(teleportDids);
   const { theatre, fullscreen } = useFullscreen();
+  const [channelTab, setChannelTab] = useState<"about" | "videos">("about");
 
   useEffect(() => {
     if (!activeTeleport || activeTeleport.streamer === livestreamDid) return;
@@ -322,20 +330,53 @@ function StreamBody({
               <ChatSidebar store={store} avatar={avatar} />
             </div>
           </div>
-          {!theatre && (bio.data || bio.isError) && (
+          {!theatre && (
             <section
               aria-label={t("profile")}
-              className={`px-6 pb-6 ${chatOpen ? "wide:block hidden" : ""}`}
+              className={`px-4 pb-6 ${chatOpen ? "wide:block hidden" : ""}`}
             >
-              {bio.isError ? (
-                <p role="alert" className="text-muted-foreground text-sm">
-                  {t("profile-load-failed", {
-                    defaultValue: "Could not load profile.",
-                  })}
-                </p>
-              ) : bio.data ? (
-                <BioViewer bio={bio.data} did={did} />
-              ) : null}
+              <div className="mb-4 flex items-center gap-5 border-b border-(--color-border)">
+                <button
+                  type="button"
+                  onClick={() => setChannelTab("about")}
+                  className={`border-b-2 px-0.5 py-2.5 text-sm font-medium transition-colors ${
+                    channelTab === "about"
+                      ? "border-(--color-fg) text-(--color-fg)"
+                      : "border-transparent text-(--color-fg-muted) hover:text-(--color-fg)"
+                  }`}
+                >
+                  {t("about", { defaultValue: "About" })}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setChannelTab("videos")}
+                  className={`border-b-2 px-0.5 py-2.5 text-sm font-medium transition-colors ${
+                    channelTab === "videos"
+                      ? "border-(--color-fg) text-(--color-fg)"
+                      : "border-transparent text-(--color-fg-muted) hover:text-(--color-fg)"
+                  }`}
+                >
+                  {t("nav-videos", { defaultValue: "Videos" })}
+                </button>
+              </div>
+
+              {channelTab === "about" ? (
+                bio.isError ? (
+                  <p role="alert" className="text-muted-foreground text-sm">
+                    {t("profile-load-failed", {
+                      defaultValue: "Could not load profile.",
+                    })}
+                  </p>
+                ) : bio.data ? (
+                  <BioViewer bio={bio.data} did={did} />
+                ) : (
+                  <p className="text-sm text-(--color-fg-muted)">
+                    {t("no-bio-yet", { defaultValue: "No bio yet." })}
+                  </p>
+                )
+              ) : (
+                <ChannelVideosTab did={did} />
+              )}
             </section>
           )}
         </div>
@@ -353,6 +394,107 @@ function StreamBody({
   );
 }
 
+function ChannelVideosTab({ did }: { did: string }) {
+  const { t } = useTranslation("common");
+  const { videos, loading, error, hasMore, loadMore } = useVideoList(did);
+
+  if (loading && videos.length === 0) {
+    return (
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4">
+        {Array.from({ length: 4 }).map((_, i) => (
+          <div
+            key={i}
+            aria-hidden="true"
+            className="flex animate-pulse flex-row items-start gap-3 sm:flex-col sm:gap-2"
+          >
+            <div className="aspect-video w-36 shrink-0 rounded-lg bg-(--color-surface-elevated) sm:w-full sm:rounded-xl" />
+            <div className="min-w-0 flex-1 space-y-2 pt-1 sm:w-full sm:pt-0">
+              <div className="h-3.5 w-3/4 rounded bg-(--color-surface-elevated)" />
+              <div className="h-3 w-1/2 rounded bg-(--color-surface-elevated)" />
+            </div>
+          </div>
+        ))}
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <p role="alert" className="text-sm text-(--color-fg-muted)">
+        {error}
+      </p>
+    );
+  }
+
+  if (videos.length === 0) {
+    return (
+      <p className="text-sm text-(--color-fg-muted)">
+        {t("no-videos-yet", { defaultValue: "No videos yet." })}
+      </p>
+    );
+  }
+
+  return (
+    <div>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4">
+        {videos.map((video) => (
+          <VideoCard key={video.uri} video={video} hideAvatar />
+        ))}
+      </div>
+      {hasMore && (
+        <div className="mt-4 flex justify-center">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => void loadMore()}
+          >
+            {t("load-more", { defaultValue: "Load more" })}
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function MobileFollowButton({ targetDid }: { targetDid: string }) {
+  const { t } = useTranslation("common");
+  const follow = useFollow(targetDid);
+  const toast = useToast();
+
+  const handleFollow = async () => {
+    try {
+      await follow.toggle();
+    } catch (error) {
+      toast.show(
+        "Failed to update follow",
+        error instanceof Error ? error.message : "Please try again.",
+        { variant: "error" },
+      );
+    }
+  };
+
+  return (
+    <Button
+      type="button"
+      size="sm"
+      variant={follow.following ? "outline" : "default"}
+      onClick={handleFollow}
+      disabled={follow.loading || !!follow.error}
+      className="h-7 shrink-0 rounded-full px-3 text-xs"
+    >
+      {follow.following ? (
+        <IconCheck stroke={1.8} className="size-3.5" />
+      ) : (
+        <IconPlus stroke={1.8} className="size-3.5" />
+      )}
+      {follow.following
+        ? t("following", { defaultValue: "Following" })
+        : t("follow")}
+    </Button>
+  );
+}
+
 function MobileStreamBar({
   store,
   user,
@@ -367,6 +509,7 @@ function MobileStreamBar({
   avatar?: string;
 }) {
   const { t } = useTranslation("common");
+  const session = useSession();
   const state = useStore(
     store,
     useShallow((s) => ({
@@ -380,85 +523,80 @@ function MobileStreamBar({
   const title = record?.title || user;
   const authorLabel =
     author?.displayName || (author ? formatHandle(author) : user);
-  const node = useStreamplaceUrl();
+  const showFollow =
+    session?.state?.status === "authenticated" &&
+    !!author?.did &&
+    session.state.session.did !== author.did;
 
   return (
-    <div className="flex items-center gap-2 border-b border-(--color-border) bg-(--color-bg) px-3 py-2.5">
+    <div className="flex items-center gap-2.5 border-b border-(--color-border) bg-(--color-bg) px-3 py-2.5">
       <StreamAvatar
         avatar={avatar ?? author?.avatar}
         label={authorLabel}
-        className="h-8 w-8 text-xs"
+        className="size-9 shrink-0 text-xs"
       />
 
       <div className="min-w-0 flex-1">
-        <div className="flex min-w-0 items-center gap-2">
-          <div className="truncate text-sm font-semibold">{title}</div>
-          {state.viewers != null && (
-            <span className="flex shrink-0 items-center gap-1 text-[11px] font-medium text-(--color-fg-muted)">
-              <span className="h-1.5 w-1.5 rounded-full bg-(--color-accent)" />
-              {t("watching-count", { count: state.viewers })}
-            </span>
-          )}
-        </div>
-        <div className="truncate text-xs text-(--color-fg-muted)">
+        <div className="truncate text-[11px] leading-tight text-(--color-fg-muted)">
           {author
             ? formatHandleWithAt(author)
             : user.startsWith("did:")
               ? user
               : `@${user}`}
         </div>
+        <div className="truncate text-[13px] leading-tight font-semibold text-(--color-fg)">
+          {title}
+        </div>
       </div>
 
-      {chatOpen && (
-        <Sheet>
-          <SheetTrigger
-            render={
-              <button
-                type="button"
-                className="flex size-11 items-center justify-center rounded-lg text-(--color-fg-muted) transition-colors hover:bg-(--color-bg-overlay) hover:text-(--color-fg)"
-                aria-label={t("stream-info")}
-                title={t("stream-info")}
-              >
-                <Info className="h-4 w-4" />
-              </button>
-            }
-          />
-          <SheetContent side="bottom" className="rounded-t-xl">
-            <SheetHeader>
-              <SheetTitle>{title}</SheetTitle>
-            </SheetHeader>
-            <div className="px-4 pb-6">
-              <MobileStreamDetailsContent
-                store={store}
-                user={user}
-                avatar={avatar}
-              />
-            </div>
-          </SheetContent>
-        </Sheet>
-      )}
-
-      <CopyButton
-        user={author ? formatHandle(author) : user}
-        nodeBaseURL={node}
-        variant="ghost"
-        size="icon-touch"
-        className="text-(--color-fg-muted) hover:bg-(--color-bg-overlay) hover:text-(--color-fg)"
-      />
-
-      <button
-        type="button"
-        onClick={onToggleChat}
-        className="flex size-11 items-center justify-center rounded-lg text-(--color-fg-muted) transition-colors hover:bg-(--color-bg-overlay) hover:text-(--color-fg)"
-        aria-label={chatOpen ? t("chat-close") : t("chat-open")}
-        title={chatOpen ? t("chat-close") : t("chat-open")}
-      >
-        {chatOpen ? (
-          <X className="h-4 w-4" />
-        ) : (
-          <MessageCircle className="h-4 w-4" />
+      <div className="flex shrink-0 items-center gap-1.5">
+        {showFollow && author?.did && (
+          <MobileFollowButton targetDid={author.did} />
         )}
-      </button>
+
+        {chatOpen && (
+          <Sheet>
+            <SheetTrigger
+              render={
+                <button
+                  type="button"
+                  className="flex size-8 items-center justify-center rounded-lg border border-(--color-border) bg-(--color-surface) text-(--color-fg-muted) transition-colors hover:bg-(--color-surface-hover) hover:text-(--color-fg)"
+                  aria-label={t("stream-info")}
+                  title={t("stream-info")}
+                >
+                  <IconChevronDown stroke={1.8} className="size-4" />
+                </button>
+              }
+            />
+            <SheetContent side="bottom" className="rounded-t-xl">
+              <SheetHeader>
+                <SheetTitle className="pr-10">{title}</SheetTitle>
+              </SheetHeader>
+              <div className="px-4 pb-6">
+                <MobileStreamDetailsContent
+                  store={store}
+                  user={user}
+                  avatar={avatar}
+                />
+              </div>
+            </SheetContent>
+          </Sheet>
+        )}
+
+        <button
+          type="button"
+          onClick={onToggleChat}
+          className="flex size-8 items-center justify-center rounded-lg text-(--color-fg-muted) transition-colors hover:bg-(--color-surface-hover) hover:text-(--color-fg)"
+          aria-label={chatOpen ? t("chat-close") : t("chat-open")}
+          title={chatOpen ? t("chat-close") : t("chat-open")}
+        >
+          {chatOpen ? (
+            <IconX stroke={1.8} className="size-4" />
+          ) : (
+            <IconMessageCircle stroke={1.8} className="size-4" />
+          )}
+        </button>
+      </div>
     </div>
   );
 }
@@ -496,6 +634,7 @@ function MobileStreamDetailsContent({
   avatar?: string;
 }) {
   const { t } = useTranslation("common");
+  const node = useStreamplaceUrl();
   const state = useStore(
     store,
     useShallow((s) => ({
@@ -555,16 +694,23 @@ function MobileStreamDetailsContent({
             </div>
           )}
         </div>
+        <CopyButton
+          user={author ? formatHandle(author) : user}
+          nodeBaseURL={node}
+          variant="ghost"
+          size="icon-touch"
+          className="text-(--color-fg-muted) hover:bg-(--color-surface-hover) hover:text-(--color-fg)"
+        />
         {author && (
           <a
             href={`https://bsky.app/profile/${formatHandle(author)}`}
             target="_blank"
             rel="noopener noreferrer"
-            className="flex size-11 items-center justify-center rounded-lg text-(--color-fg-muted) transition-colors hover:bg-(--color-bg-overlay) hover:text-(--color-fg)"
+            className="flex size-11 items-center justify-center rounded-lg text-(--color-fg-muted) transition-colors hover:bg-(--color-surface-hover) hover:text-(--color-fg)"
             aria-label={t("view-profile")}
             title={t("view-profile")}
           >
-            <ExternalLink className="h-4 w-4" />
+            <IconExternalLink stroke={1.8} className="size-4" />
           </a>
         )}
       </div>
@@ -573,9 +719,9 @@ function MobileStreamDetailsContent({
         href={`/chat-popout/${encodeURIComponent(author ? formatHandle(author) : user)}`}
         target="_blank"
         rel="noopener noreferrer"
-        className="inline-flex min-h-11 items-center gap-2 rounded-lg px-3 text-sm font-medium text-(--color-fg-muted) transition-colors hover:bg-(--color-bg-overlay) hover:text-(--color-fg)"
+        className="inline-flex min-h-11 items-center gap-2 rounded-lg px-3 text-sm font-medium text-(--color-fg-muted) transition-colors hover:bg-(--color-surface-hover) hover:text-(--color-fg)"
       >
-        <ExternalLink className="h-4 w-4" />
+        <IconExternalLink stroke={1.8} className="size-4" />
         {t("chat-pop-out")}
       </a>
     </div>

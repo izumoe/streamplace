@@ -12,6 +12,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import SidebarComponent from "./sidebar";
 import { SidebarProvider } from "./ui/sidebar";
 
+vi.mock("../hooks/use-live-users", () => ({
+  useLiveUsers: () => ({ data: [] }),
+}));
+vi.mock("../hooks/use-avatars", () => ({
+  default: () => ({}),
+}));
 vi.mock("../lib/session", () => ({
   useSession: () => ({ state: { status: "unauthenticated" } }),
 }));
@@ -98,7 +104,7 @@ describe("SidebarComponent active route highlighting", () => {
 
   it.each([
     ["/", ["nav-home"]],
-    ["/videos", ["nav-videos"]],
+    ["/videos", []],
     ["/settings", ["nav-settings"]],
     ["/settings/account", ["nav-settings"]],
     ["/alice.example", []],

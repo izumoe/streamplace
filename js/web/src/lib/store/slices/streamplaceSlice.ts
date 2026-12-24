@@ -1,4 +1,4 @@
-import { place } from "streamplace";
+import { place, StreamplaceAgent } from "streamplace";
 // Streamplace server URL, mute flag, chat-warning state.
 //
 // Live-users polling now lives in hooks/use-live-users.ts (React Query).
@@ -95,7 +95,10 @@ export const createStreamplaceSlice: StateCreator<
     storage.setItem(URL_KEY, url).catch((err) => {
       console.error("setURL error", err);
     });
-    set({ url });
+    set({
+      url,
+      anonPDSAgent: url ? new StreamplaceAgent(url) : null,
+    });
   },
   userMute: (muted: boolean) => {
     storage.setItem(USER_MUTED_KEY, JSON.stringify(muted)).catch((err) => {

@@ -2,13 +2,12 @@ import { $Typed, AppBskyRichtextFacet } from "@atproto/api";
 import type { LivestreamStore } from "@streamplace/core";
 import {
   deleteTeleport,
-  formatHandle,
   formatHandleWithAt,
   segmentize,
   type Facet,
   type FacetFeature,
 } from "@streamplace/core";
-import { EyeOff, Pin, X } from "lucide-react";
+import { IconEyeOff, IconPin, IconX } from "@tabler/icons-react";
 import {
   useCallback,
   useEffect,
@@ -123,9 +122,7 @@ function PinnedNotification({
   const message = comment.message as ChatMessageViewHydrated | undefined;
   const record = comment.record;
   const authorColor = rgbColor(message?.chatProfile?.color);
-  const authorName = message
-    ? message.author.displayName || formatHandle(message.author)
-    : "unknown";
+  const authorName = message ? formatHandleWithAt(message.author) : "unknown";
   const messageRecord = message?.record as
     ChatMessageViewHydrated["record"] | undefined;
   const text = messageRecord?.text || "";
@@ -175,24 +172,25 @@ function PinnedNotification({
   if (dismissed) return null;
 
   return (
-    <div className="overflow-hidden rounded-lg bg-neutral-900">
-      <div className="flex items-center gap-2 px-3 py-2">
+    <div className="overflow-hidden rounded-lg border border-(--color-border) bg-(--color-surface-elevated)">
+      <div className="wide:py-2 flex items-center gap-2 px-2.5 py-1.5">
         <div style={{ transform: "rotate(-25deg)" }} className="shrink-0">
-          <Pin
-            className="h-5 w-5"
-            style={{ color: authorColor || "var(--color-accent)" }}
-            fill={authorColor || "var(--color-accent)"}
+          <IconPin
+            stroke={1.8}
+            className="size-3.5"
+            style={{ color: authorColor || "var(--color-primary)" }}
+            fill={authorColor || "var(--color-primary)"}
           />
         </div>
-        <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <div className="flex flex-wrap items-center gap-1">
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <div className="flex flex-wrap items-center gap-x-1 gap-y-0.5">
             <span
-              className="text-sm font-semibold"
+              className="text-xs font-semibold"
               style={{ color: authorColor || "var(--color-fg)" }}
             >
               {authorName}
             </span>
-            <span className="text-sm text-neutral-300">
+            <span className="text-xs leading-snug text-(--color-fg)">
               {segments.length > 0
                 ? segments.map((seg, i) => (
                     <PinnedRichText key={i} segment={seg} />
@@ -201,25 +199,25 @@ function PinnedNotification({
             </span>
           </div>
         </div>
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="flex shrink-0 items-center gap-0.5">
           {canUnpin && (
             <button
               type="button"
               onClick={handleUnpin}
               disabled={unpinning}
-              className="rounded p-1 text-neutral-400 transition-colors hover:bg-white/10 hover:text-neutral-200"
+              className="rounded p-1 text-(--color-fg-muted) transition-colors hover:bg-(--color-surface-hover) hover:text-(--color-fg)"
               aria-label={t("chat-unpin-message")}
             >
-              <X className="h-4 w-4" />
+              <IconX stroke={1.8} className="size-3.5" />
             </button>
           )}
           <button
             type="button"
             onClick={handleDismiss}
-            className="rounded p-1 text-neutral-400 transition-colors hover:bg-white/10 hover:text-neutral-200"
+            className="rounded p-1 text-(--color-fg-muted) transition-colors hover:bg-(--color-surface-hover) hover:text-(--color-fg)"
             aria-label={t("chat-dismiss-pinned")}
           >
-            <EyeOff className="h-4 w-4" />
+            <IconEyeOff stroke={1.8} className="size-3.5" />
           </button>
         </div>
       </div>

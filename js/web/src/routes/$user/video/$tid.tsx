@@ -1,8 +1,11 @@
 import { VideoSectionInner } from "@/components/stream/video-section";
+import { VideoCard } from "@/components/video/video-card";
 import { VodWatchHeader } from "@/components/video/vod-watch-header";
 import { useFullscreen } from "@/contexts/fullscreen-context";
+import { useVideoList } from "@/hooks/use-video-list";
 import { useVideoRecord } from "@/hooks/use-video-record";
 import { getStreamplaceUrl } from "@/lib/streamplace-url";
+import { getTidFromAtUri } from "@/lib/video";
 import { parseTimeParam } from "@streamplace/core";
 import { createFileRoute } from "@tanstack/react-router";
 import { useCallback, useMemo, useState } from "react";
@@ -53,8 +56,8 @@ function VodPage() {
     }
   }, [playlistUrl]);
   return (
-    <div className="flex h-full flex-col gap-3">
-      <div className="flex min-h-0 flex-1 gap-4">
+    <div className="flex h-full flex-col">
+      <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
         <div className="min-w-0 flex-1 overflow-y-auto">
           <VideoSectionInner
             user={user}
@@ -94,8 +97,43 @@ function VodPage() {
             </>
           )}
         </div>
+        {!theatre && <MoreFromChannel user={user} currentTid={tid} />}
       </div>
     </div>
+  );
+}
+
+function MoreFromChannel({
+  user,
+  currentTid,
+}: {
+  user: string;
+  currentTid: string;
+}) {
+  const { t } = useTranslation("common");
+  const { videos } = useVideoList(user);
+  const others = useMemo(
+    () =>
+      videos.filter((v) => getTidFromAtUri(v.uri) !== currentTid).slice(0, 8),
+    [videos, currentTid],
+  );
+
+  if (others.length === 0) return null;
+
+  return (
+    <aside className="border-t border-(--color-border) p-3.5 sm:p-4 lg:w-80 lg:shrink-0 lg:overflow-y-auto lg:border-t-0 lg:border-l">
+      <h3 className="font-display mb-3 text-sm font-semibold text-(--color-fg)">
+        {t("more-from-user", {
+          user: user.startsWith("did:") ? user : `@${user}`,
+          defaultValue: `More from ${user.startsWith("did:") ? user : `@${user}`}`,
+        })}
+      </h3>
+      <div className="flex flex-col gap-3">
+        {others.map((video) => (
+          <VideoCard key={video.uri} video={video} hideAvatar compact />
+        ))}
+      </div>
+    </aside>
   );
 }
 

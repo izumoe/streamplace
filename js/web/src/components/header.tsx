@@ -1,16 +1,36 @@
 import { formatHandle, formatHandleWithAt } from "@streamplace/core";
+import {
+  IconArrowRight,
+  IconBroadcast,
+  IconFileText,
+  IconLogout,
+  IconSearch,
+  IconSettings,
+  IconShield,
+  IconUpload,
+  IconX,
+} from "@tabler/icons-react";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { ArrowRight, Search, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { place } from "streamplace";
 import useAvatars from "../hooks/use-avatars";
+import { useNodeAccess } from "../hooks/use-node-access";
 import { useNodeActorSearch } from "../hooks/use-node-actor-search";
 import { useSession } from "../lib/session";
 import { useStore } from "../lib/store";
 import { useSiteTitle, useUserProfile } from "../lib/store/hooks";
 import StreamplaceSvg from "./svg/streamplace-bw";
 import { Button } from "./ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "./ui/dropdown-menu";
 import { Input } from "./ui/input";
 import { SidebarTrigger } from "./ui/sidebar";
 
@@ -20,6 +40,7 @@ export default function Header() {
   const userProfile = useUserProfile();
   const siteTitle = useSiteTitle();
   const logo = useStore((state) => state.branding?.mainLogo?.data);
+  const [failedLogo, setFailedLogo] = useState<string | null>(null);
   useAvatars(state.status === "authenticated" ? [state.session.did] : []);
 
   const did = state.status === "authenticated" ? state.session.did : null;
@@ -107,23 +128,45 @@ export default function Header() {
 
   return (
     <>
-      <header className="bg-sidebar flex h-12 items-center gap-4 py-2 pt-4 pb-4">
+      <header className="bg-sidebar sticky top-0 z-40 flex h-12 shrink-0 items-center justify-between gap-3 border-b border-(--color-border) px-3">
         {/* logo */}
-        <div className="fixed top-2.5 left-4 z-50 flex items-center gap-2">
-          {logo ? (
-            <img src={logo} alt="" className="h-6 w-6 object-contain" />
+        <div className="fixed top-2.5 left-3.5 z-50 flex items-center gap-2">
+          {logo && failedLogo !== logo ? (
+            <img
+              src={logo}
+              alt=""
+              className="h-6 w-6 object-contain"
+              onError={() => setFailedLogo(logo)}
+            />
           ) : (
             <StreamplaceSvg className="h-6 w-6" />
           )}
-          <h1 className="hidden text-lg md:block">{siteTitle}</h1>
+          <h1 className="font-display hidden text-base font-semibold md:block">
+            {siteTitle}
+          </h1>
           <SidebarTrigger />
         </div>
 
         {/* search bar */}
-        <div ref={containerRef} className="ml-24 flex flex-1 justify-center">
-          <div className="relative w-full max-w-sm">
+        <div
+          ref={containerRef}
+          className="ml-20 flex flex-1 justify-end sm:ml-40 sm:justify-center"
+        >
+          <Link
+            to="/search"
+            search={{ q: undefined }}
+            aria-label={t("search-placeholder")}
+            className="flex size-8 items-center justify-center rounded-full border border-(--color-border) bg-(--color-bg) text-(--color-fg-muted) transition-colors hover:border-(--color-border-strong) hover:text-(--color-fg) sm:hidden"
+          >
+            <IconSearch stroke={1.8} className="size-4" />
+          </Link>
+
+          <div className="relative hidden w-full max-w-sm sm:block">
             <div className="relative flex items-center">
-              <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-(--color-fg-muted)" />
+              <IconSearch
+                stroke={1.8}
+                className="pointer-events-none absolute left-3 h-3.5 w-3.5 text-(--color-fg-muted)"
+              />
               <Input
                 ref={inputRef}
                 type="search"
@@ -143,7 +186,7 @@ export default function Header() {
                     ? `header-search-result-${highlightIndex}`
                     : undefined
                 }
-                className="pr-8 pl-8 text-sm"
+                className="h-8 rounded-full border-(--color-border) bg-(--color-bg) pr-8 pl-8 text-sm focus-visible:border-(--color-border-strong) [&::-webkit-search-cancel-button]:hidden"
               />
               {query && (
                 <Button
@@ -154,7 +197,7 @@ export default function Header() {
                   aria-label={t("close")}
                   className="absolute right-1.5 text-(--color-fg-muted) hover:text-(--color-fg)"
                 >
-                  <X className="h-3.5 w-3.5" />
+                  <IconX stroke={1.8} className="h-3.5 w-3.5" />
                 </Button>
               )}
             </div>
@@ -235,7 +278,7 @@ export default function Header() {
                     className="flex items-center gap-2 py-2 text-center text-sm text-(--color-accent) transition-colors hover:bg-(--color-bg-overlay)"
                   >
                     {t("more-results")}{" "}
-                    <ArrowRight className="inline h-3.5 w-3.5" />
+                    <IconArrowRight stroke={1.8} className="inline h-3.5 w-3.5" />
                   </Link>
                 </div>
               </div>
@@ -268,45 +311,138 @@ export function UserProfile({
   handle: string | undefined;
   avatar: string | undefined;
 }) {
+  const { signOut } = useSession();
+  const navigate = useNavigate();
+  const nodeAccess = useNodeAccess();
+  const capabilities = nodeAccess.data?.capabilities;
+  const canStream =
+    !nodeAccess.nodeMatchesSession || !capabilities
+      ? true
+      : capabilities.some(
+          (c) => c.capability === "streamer" && c.allowed,
+        );
+  const canUpload =
+    capabilities?.some((c) => c.capability === "vod" && c.allowed) === true;
+
   return (
-    <div className="flex items-center gap-4">
-      <nav className="flex items-center gap-2 pr-3">
+    <div className="flex shrink-0 items-center gap-2">
+      <nav className="flex items-center gap-2">
         {did ? (
-          <Link
-            to="/settings/account"
-            className="flex items-center gap-2 rounded-full py-1 pl-1 transition-colors hover:bg-(--color-bg-overlay)"
-            title={displayName ? t("signed-in-as", { handle }) : t("profile")}
-            aria-label={
-              displayName ? t("signed-in-as", { handle }) : t("profile")
-            }
-          >
-            {avatar ? (
-              <img
-                src={avatar}
-                alt=""
-                className="h-7 w-7 rounded-full bg-(--color-bg) object-cover"
-                onError={(e) => {
-                  (e.currentTarget as HTMLImageElement).style.display = "none";
-                }}
-              />
-            ) : (
-              <div className="flex h-7 w-7 items-center justify-center rounded-full border border-(--color-border) bg-(--color-bg-overlay) text-xs font-medium text-(--color-fg-muted)">
-                {(displayName?.[0] || handle?.[0] || "?").toUpperCase()}
-              </div>
-            )}
-          </Link>
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              render={
+                <button
+                  type="button"
+                  className="focus-visible:outline-ring flex size-8 items-center justify-center rounded-full border border-(--color-border) bg-(--color-bg) transition-colors hover:border-(--color-border-strong) focus-visible:outline-2 focus-visible:outline-offset-2"
+                  title={
+                    displayName ? t("signed-in-as", { handle }) : t("profile")
+                  }
+                  aria-label={
+                    displayName ? t("signed-in-as", { handle }) : t("profile")
+                  }
+                >
+                  {avatar ? (
+                    <img
+                      src={avatar}
+                      alt=""
+                      className="size-8 rounded-full bg-(--color-bg) object-cover"
+                      onError={(e) => {
+                        (e.currentTarget as HTMLImageElement).style.display =
+                          "none";
+                      }}
+                    />
+                  ) : (
+                    <span className="text-xs font-medium text-(--color-fg-muted)">
+                      {(displayName?.[0] || handle?.[0] || "?").toUpperCase()}
+                    </span>
+                  )}
+                </button>
+              }
+            />
+            <DropdownMenuContent
+              align="end"
+              sideOffset={8}
+              className="w-56 border border-(--color-border) bg-(--color-surface-elevated)"
+            >
+              <DropdownMenuGroup>
+                <DropdownMenuLabel className="px-2 py-1.5">
+                  <div className="truncate text-sm font-medium text-(--color-fg)">
+                    {displayName || handle}
+                  </div>
+                  {handle && (
+                    <div className="truncate text-xs font-normal text-(--color-fg-muted)">
+                      {handle}
+                    </div>
+                  )}
+                </DropdownMenuLabel>
+              </DropdownMenuGroup>
+              <DropdownMenuSeparator />
+              <DropdownMenuGroup>
+                {canStream && (
+                  <DropdownMenuItem
+                    onClick={() => void navigate({ to: "/dashboard" })}
+                  >
+                    <IconBroadcast stroke={1.8} />
+                    <span>{t("nav-studio", { defaultValue: "Studio" })}</span>
+                  </DropdownMenuItem>
+                )}
+                {canUpload && (
+                  <DropdownMenuItem
+                    onClick={() => void navigate({ to: "/dashboard/upload" })}
+                  >
+                    <IconUpload stroke={1.8} />
+                    <span>
+                      {t("nav-upload-video", { defaultValue: "Upload video" })}
+                    </span>
+                  </DropdownMenuItem>
+                )}
+                <DropdownMenuItem
+                  onClick={() => void navigate({ to: "/settings" })}
+                >
+                  <IconSettings stroke={1.8} />
+                  <span>{t("nav-settings")}</span>
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onClick={() => void navigate({ to: "/terms" })}
+                >
+                  <IconFileText stroke={1.8} />
+                  <span>{t("nav-terms", { defaultValue: "Terms" })}</span>
+                </DropdownMenuItem>
+                {nodeAccess.isAdmin && (
+                  <DropdownMenuItem
+                    onClick={() => void navigate({ to: "/settings/access" })}
+                  >
+                    <IconShield stroke={1.8} />
+                    <span>
+                      {t("nav-node-access", { defaultValue: "Node access" })}
+                    </span>
+                  </DropdownMenuItem>
+                )}
+              </DropdownMenuGroup>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                variant="destructive"
+                onClick={() => void signOut()}
+              >
+                <IconLogout stroke={1.8} />
+                <span>{t("log-out", { defaultValue: "Log out" })}</span>
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         ) : (
           <>
             <Button
               onClick={() => useStore.getState().openLoginModal()}
               variant="outline"
-              className="rounded-full text-sm"
+              size="sm"
+              className="rounded-full text-xs"
             >
               {t("log-in")}
             </Button>
             <Button
               onClick={() => useStore.getState().openPdsModal()}
-              className="rounded-full text-sm"
+              size="sm"
+              className="hidden rounded-full text-xs sm:inline-flex"
             >
               {t("sign-up", { defaultValue: "Sign up" })}
             </Button>

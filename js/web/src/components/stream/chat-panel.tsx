@@ -520,7 +520,7 @@ function UserHandle({
   badges?: place.stream.badge.defs.BadgeView[];
   issuerProfiles: ReturnType<typeof useAvatars>;
 }) {
-  const name = author.displayName || formatHandle(author);
+  const name = formatHandleWithAt(author);
 
   return (
     <HoverCard trigger="click">

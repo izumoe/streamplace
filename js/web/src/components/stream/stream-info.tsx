@@ -4,13 +4,13 @@ import { cn } from "@/lib/utils";
 import type { LivestreamStore } from "@streamplace/core";
 import { formatHandle, formatHandleWithAt } from "@streamplace/core";
 import {
-  Check,
-  ChevronRight,
-  ClipboardCopy,
-  Pencil,
-  Plus,
-  Share2,
-} from "lucide-react";
+  IconCheck,
+  IconChevronRight,
+  IconCopy,
+  IconPencil,
+  IconPlus,
+  IconShare2,
+} from "@tabler/icons-react";
 import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { place } from "streamplace";
@@ -130,7 +130,7 @@ export function StreamInfo({
   };
 
   return (
-    <div className="mx-4 mt-4 mb-5 border-b border-(--color-border) pb-5">
+    <div className="border-b border-(--color-border) px-4 py-3.5">
       <div className="flex items-start gap-3">
         <StreamAvatar
           avatar={avatar ?? author?.avatar}
@@ -174,7 +174,7 @@ export function StreamInfo({
                 aria-label={t("edit-title")}
                 title={t("edit-title")}
               >
-                <Pencil className="size-3.5" />
+                <IconPencil stroke={1.8} className="size-3.5" />
               </button>
             )}
           </div>
@@ -206,6 +206,7 @@ export function StreamInfo({
               <Button
                 type="button"
                 size="sm"
+                className="rounded-full"
                 variant={follow.following ? "outline" : "default"}
                 onClick={handleFollow}
                 disabled={follow.loading || !!follow.error}
@@ -220,9 +221,9 @@ export function StreamInfo({
                 }
               >
                 {follow.following ? (
-                  <Check className="size-4" />
+                  <IconCheck stroke={1.8} className="size-4" />
                 ) : (
-                  <Plus className="size-4" />
+                  <IconPlus stroke={1.8} className="size-4" />
                 )}
                 {follow.following
                   ? t("following", { defaultValue: "Following" })
@@ -242,9 +243,10 @@ export function StreamInfo({
             aria-label={chatOpen ? t("chat-close") : t("chat-open")}
             title={chatOpen ? t("chat-close") : t("chat-open")}
           >
-            <ChevronRight
+            <IconChevronRight
+              stroke={1.8}
               className={cn(
-                "size-6 transition-transform duration-250 ease-in-out",
+                "size-5 transition-transform duration-250 ease-in-out",
                 !chatOpen && "-scale-100",
               )}
             />
@@ -303,9 +305,9 @@ export function CopyButton({
           title={copied ? t("share-copied") : t("share-copy")}
         >
           {copied ? (
-            <Check className="size-4 text-(--color-accent)" />
+            <IconCheck stroke={1.8} className="size-4 text-(--color-accent)" />
           ) : (
-            <Share2 className="size-4" />
+            <IconShare2 stroke={1.8} className="size-4" />
           )}
         </DropdownMenuTrigger>
         <DropdownMenuContent className="min-w-40">
@@ -318,7 +320,7 @@ export function CopyButton({
                 }
               }}
             >
-              <ClipboardCopy /> {t("share-copy-link")}
+              <IconCopy stroke={1.8} /> {t("share-copy-link")}
             </DropdownMenuItem>
             <DropdownMenuItem
               onClick={() => {
@@ -329,7 +331,7 @@ export function CopyButton({
                 }
               }}
             >
-              <ClipboardCopy /> {t("share-copy-embed-code")}
+              <IconCopy stroke={1.8} /> {t("share-copy-embed-code")}
             </DropdownMenuItem>
             <DropdownMenuItem
               onClick={() => {
@@ -338,7 +340,7 @@ export function CopyButton({
                 }
               }}
             >
-              <ClipboardCopy /> {t("share-copy-embed-url")}
+              <IconCopy stroke={1.8} /> {t("share-copy-embed-url")}
             </DropdownMenuItem>
           </DropdownMenuGroup>
         </DropdownMenuContent>

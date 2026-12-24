@@ -39,8 +39,8 @@ func hashString(s string) int {
 }
 
 func (m *ChatMessage) ToStreamplaceMessageView() (*placestream.ChatDefs_MessageView, error) {
-	var msg placestream.ChatMessage
-	if err := glex.DecodeCBOR(*m.ChatMessage, &msg); err != nil {
+	msg, err := decodeCBORForJSON[placestream.ChatMessage](*m.ChatMessage)
+	if err != nil {
 		return nil, fmt.Errorf("error decoding chat message: %w", err)
 	}
 	// Truncate overlong message text
@@ -64,7 +64,7 @@ func (m *ChatMessage) ToStreamplaceMessageView() (*placestream.ChatDefs_MessageV
 	if m.Repo != nil {
 		message.Author.Handle = m.Repo.Handle
 	}
-	message.Record = &glex.LexiconTypeDecoder{Val: &msg}
+	message.Record = &glex.LexiconTypeDecoder{Val: msg}
 	message.IndexedAt = m.IndexedAt.UTC().Format(time.RFC3339Nano)
 	if m.ChatProfile != nil {
 		scp, err := m.ChatProfile.ToStreamplaceChatProfile()

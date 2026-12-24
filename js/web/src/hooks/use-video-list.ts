@@ -27,7 +27,7 @@ export function useVideoList(repo?: string) {
   }, [anonPDSAgent, streamplaceUrl]);
 
   const query = useInfiniteQuery({
-    queryKey: ["videoList", repo ?? null],
+    queryKey: ["videoList", streamplaceUrl, repo ?? null],
     queryFn: async ({ pageParam }): Promise<VideoPage> => {
       const agent = await getAgent();
       const res = await agent.client.call(place.stream.media.getVideoList, {

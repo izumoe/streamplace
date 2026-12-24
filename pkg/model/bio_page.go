@@ -22,21 +22,33 @@ type BioPage struct {
 	Record  *[]byte
 }
 
+// decodeCBORForJSON decodes DAG-CBOR through AT Protocol JSON wire format
+// so open unions with unrecognized $type variants hold JSON bytes and can
+// be marshaled to JSON views (websocket, XRPC) without failing on raw CBOR.
+func decodeCBORForJSON[T any, PT interface {
+	*T
+	glex.Record
+}](raw []byte) (PT, error) {
+	data, err := atdata.UnmarshalCBOR(raw)
+	if err != nil {
+		return nil, err
+	}
+	encoded, err := json.Marshal(data)
+	if err != nil {
+		return nil, err
+	}
+	return glex.JsonDecodeAs[T, PT](encoded)
+}
+
 func (m *BioPage) ToStreamplaceBioPage() (*placestream.BioPage, error) {
 	if m == nil || m.Record == nil {
 		return nil, fmt.Errorf("bio page is nil")
 	}
-	// Decode AT Protocol values before JSON so unknown unions retain their
-	// bytes and links in the same wire format used by PDS getRecord responses.
-	data, err := atdata.UnmarshalCBOR(*m.Record)
+	page, err := decodeCBORForJSON[placestream.BioPage](*m.Record)
 	if err != nil {
 		return nil, fmt.Errorf("decoding bio page: %w", err)
 	}
-	encoded, err := json.Marshal(data)
-	if err != nil {
-		return nil, fmt.Errorf("encoding bio page JSON: %w", err)
-	}
-	return glex.JsonDecodeAs[placestream.BioPage](encoded)
+	return page, nil
 }
 
 func (m *DBModel) CreateBioPage(ctx context.Context, page *BioPage) error {

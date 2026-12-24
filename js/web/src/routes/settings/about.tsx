@@ -1,7 +1,7 @@
 import { Button } from "@/components/ui/button";
 import { CardMenuSection } from "@/components/ui/card";
-import { createFileRoute } from "@tanstack/react-router";
-import { ExternalLink } from "lucide-react";
+import { Link, createFileRoute } from "@tanstack/react-router";
+import { ChevronRight, ExternalLink } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useDevMode } from "../../hooks/use-dev-mode";
@@ -79,6 +79,20 @@ function AboutSettings() {
           </div>
         </CardMenuSection>
       )}
+
+      <CardMenuSection>
+        <Link
+          to="/terms"
+          className="flex items-center justify-between px-3 py-2.5 transition-colors hover:bg-(--color-bg)"
+        >
+          <span className="text-sm">
+            {t("terms-acceptable-use", {
+              defaultValue: "Terms & Acceptable Use",
+            })}
+          </span>
+          <ChevronRight className="size-4 text-(--color-fg-muted)" />
+        </Link>
+      </CardMenuSection>
 
       {isStreamplace && (
         <CardMenuSection>
