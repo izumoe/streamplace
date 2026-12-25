@@ -53,7 +53,8 @@ const VOD_HLS_SETTINGS: Partial<HlsConfig> = {
 
 const LIVE_HLS_SETTINGS: Partial<HlsConfig> = {
   maxAudioFramesDrift: 20,
-  liveSyncDuration: 10,
+  // default for streamplace is ~1s segments so this should:tm: give plenty of time
+  liveSyncDuration: 4,
   liveMaxLatencyDuration: 16,
   maxLiveSyncPlaybackRate: 1.5,
   backBufferLength: 90,

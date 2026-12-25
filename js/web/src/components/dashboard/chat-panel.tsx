@@ -49,7 +49,7 @@ export function ChatPanelWidget({ store }: { store: LivestreamStore }) {
       </div>
 
       {/* Input */}
-      <div className="shrink-0 border-t border-(--color-border)">
+      <div className="shrink-0">
         <ChatInput
           store={store}
           onTeleportCreated={(_uri, targetDID) => {

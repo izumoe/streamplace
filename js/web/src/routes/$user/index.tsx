@@ -361,17 +361,29 @@ function StreamBody({
               </div>
 
               {channelTab === "about" ? (
+                // 401 unauthorized means that the node can't forward to the PDS (b/c of auth errors)
+                // so we can 'safely' assume that the node doesn't support this feature
                 bio.isError ? (
-                  <p role="alert" className="text-muted-foreground text-sm">
-                    {t("profile-load-failed", {
-                      defaultValue: "Could not load profile.",
-                    })}
-                  </p>
+                  bio.error.message.includes("401") ? (
+                    <p role="alert" className="text-muted-foreground text-sm">
+                      {t("profile-load-does-not-support-bios", {
+                        defaultValue: "This node does not support Bios.",
+                      })}
+                    </p>
+                  ) : (
+                    <p role="alert" className="text-muted-foreground text-sm">
+                      {t("profile-load-failed", {
+                        defaultValue: "Couldn't load this bio: ",
+                      })}
+                    </p>
+                  )
                 ) : bio.data ? (
                   <BioViewer bio={bio.data} did={did} />
                 ) : (
                   <p className="text-sm text-(--color-fg-muted)">
-                    {t("no-bio-yet", { defaultValue: "No bio yet." })}
+                    {t("no-bio-yet", {
+                      defaultValue: "A very mysterious person...",
+                    })}
                   </p>
                 )
               ) : (

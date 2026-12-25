@@ -1,6 +1,7 @@
 import { useModerationActions } from "@/hooks/use-moderation-actions";
 import { useToast } from "@/hooks/use-toast";
 import { useSession } from "@/lib/session";
+import { useStore as useAppStore } from "@/lib/store";
 import {
   ComAtprotoModerationCreateReport,
   ComAtprotoModerationDefs,
@@ -12,8 +13,9 @@ import {
   EllipsisVertical,
   LoaderCircle,
 } from "lucide-react";
-import { useCallback, useState } from "react";
+import { useCallback, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { com, StreamplaceAgent } from "streamplace";
 import { useStore } from "zustand";
 import { Button, buttonVariants } from "../ui/button";
 import {
@@ -197,56 +199,225 @@ export function ReportDialog({
   );
 }
 
-/**
- * Kebab on the stream header with the stream-level report entry points:
- * the livestream record (strongRef) and the channel account (repoRef).
- * Hidden from the streamer themselves and from logged-out viewers.
- */
-export function StreamReportMenu({ store }: { store: LivestreamStore }) {
+export type StreamReportMenuProps = (
+  | { store: LivestreamStore; livestreamUri?: never; userUri?: never }
+  | { store?: never; livestreamUri: string; userUri?: never }
+  | { store?: never; livestreamUri?: never; userUri: string }
+) & { variant?: "icon" | "button" };
+
+type LivestreamRef = { uri: string; cid?: string };
+
+type ParsedLivestreamUri = {
+  repo: com.atproto.repo.getRecord.$Params["repo"];
+  collection: "place.stream.livestream";
+  rkey: string;
+};
+
+function parseLivestreamAtUri(uri: string): ParsedLivestreamUri | null {
+  const match = uri.match(/^at:\/\/([^/?#]+)\/([^/?#]+)\/([^/?#]+)$/);
+  if (!match) return null;
+  const [, repo, collection, rkey] = match;
+  if (
+    collection !== "place.stream.livestream" ||
+    rkey === "." ||
+    rkey === ".." ||
+    !repo.startsWith("did:")
+  ) {
+    return null;
+  }
+  return {
+    repo: repo as ParsedLivestreamUri["repo"],
+    collection,
+    rkey,
+  };
+}
+
+function parseUserAtUri(uri: string): string | null {
+  const match = uri.match(/^at:\/\/([^/?#]+)$/);
+  return match && match[1].startsWith("did:") ? match[1] : null;
+}
+
+function ReportMenu({
+  children,
+  variant = "icon",
+}: {
+  children: ReactNode;
+  variant?: "icon" | "button";
+}) {
+  const { t } = useTranslation("common");
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        className={buttonVariants({
+          variant: variant === "icon" ? "ghost" : "outline",
+          size: variant === "icon" ? "icon-sm" : "icon-lg",
+        })}
+        aria-label={t("report-title")}
+        title={t("report-title")}
+        onClick={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+        }}
+      >
+        <EllipsisVertical />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="min-w-48">
+        {children}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+function StreamReportMenuContent({
+  authorDid,
+  livestream,
+  variant,
+}: {
+  authorDid?: string;
+  livestream?: LivestreamRef;
+  variant?: "icon" | "button";
+}) {
   const { t } = useTranslation("common");
   const { did } = useSession();
-  const livestream = useStore(store, (s) => s.livestream);
+  const toast = useToast();
+  const nodeUrl = useAppStore((s) => s.url);
+  const anonPDSAgent = useAppStore((s) => s.anonPDSAgent);
   const [subject, setSubject] = useState<ReportSubject | null>(null);
+  const [resolving, setResolving] = useState(false);
 
-  if (!did || !livestream || did === livestream.author.did) return null;
+  if (!did) {
+    return (
+      <ReportMenu variant={variant}>
+        <DropdownMenuItem
+          onClick={() => useAppStore.getState().openLoginModal()}
+        >
+          {t("log-in-to-report", {
+            defaultValue: "Log in to report this stream",
+          })}
+        </DropdownMenuItem>
+        <DropdownMenuItem className="text-muted-foreground text-xs">
+          {t("log-in-to-report-urgent", {
+            defaultValue:
+              "For urgent matters please contact the node administrator.",
+          })}
+        </DropdownMenuItem>
+      </ReportMenu>
+    );
+  }
+
+  if (did === authorDid) return null;
+  if (!authorDid && !livestream) return null;
+
+  const reportLivestream = async () => {
+    if (!livestream || resolving) return;
+    let cid = livestream.cid;
+    if (!cid) {
+      const parsed = parseLivestreamAtUri(livestream.uri);
+      if (!parsed) return;
+      setResolving(true);
+      try {
+        const agent = anonPDSAgent ?? new StreamplaceAgent(nodeUrl);
+        const record = await agent.client.call(
+          com.atproto.repo.getRecord,
+          parsed,
+        );
+        if (!record.cid) {
+          throw new Error("Livestream record is missing its CID");
+        }
+        cid = record.cid;
+      } catch (error) {
+        console.error("Failed to resolve livestream record:", error);
+        toast.show(t("report-failed"), "", { duration: 3000 });
+        return;
+      } finally {
+        setResolving(false);
+      }
+    }
+    setSubject({
+      $type: "com.atproto.repo.strongRef",
+      uri: livestream.uri,
+      cid,
+    });
+  };
 
   return (
     <>
-      <DropdownMenu>
-        <DropdownMenuTrigger
-          className={buttonVariants({ variant: "outline", size: "icon-lg" })}
-          aria-label={t("report-title")}
-          title={t("report-title")}
-        >
-          <EllipsisVertical />
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="min-w-48">
+      <ReportMenu variant={variant}>
+        {livestream && (
           <DropdownMenuItem
-            onClick={() =>
-              setSubject({
-                $type: "com.atproto.repo.strongRef",
-                uri: livestream.uri,
-                cid: livestream.cid,
-              })
-            }
+            disabled={resolving}
+            onClick={() => void reportLivestream()}
           >
             {t("report-live-stream")}
           </DropdownMenuItem>
+        )}
+        {authorDid && (
           <DropdownMenuItem
             onClick={() =>
               setSubject({
                 $type: "com.atproto.admin.defs#repoRef",
-                did: livestream.author.did,
+                did: authorDid,
               })
             }
           >
             {t("report-something-else")}
           </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
+        )}
+      </ReportMenu>
       {subject && (
         <ReportDialog subject={subject} onClose={() => setSubject(null)} />
       )}
     </>
   );
+}
+
+function StreamReportMenuFromStore({
+  store,
+  variant = "button",
+}: {
+  store: LivestreamStore;
+  variant?: "icon" | "button";
+}) {
+  const livestream = useStore(store, (s) => s.livestream);
+  return (
+    <StreamReportMenuContent
+      authorDid={livestream?.author.did}
+      livestream={
+        livestream ? { uri: livestream.uri, cid: livestream.cid } : undefined
+      }
+      variant={variant}
+    />
+  );
+}
+
+/**
+ * Kebab on a stream with report entry points for the livestream record
+ * (strongRef) and channel account (repoRef). Accepts a live LivestreamStore,
+ * a livestream AT URI, or a user (repo) AT URI. Hidden from the streamer
+ * themselves; logged-out viewers get a login prompt.
+ */
+export function StreamReportMenu(props: StreamReportMenuProps) {
+  const variant = props.variant ?? "button";
+  if (props.store) {
+    return <StreamReportMenuFromStore store={props.store} variant={variant} />;
+  }
+  if (props.livestreamUri) {
+    const livestream = parseLivestreamAtUri(props.livestreamUri);
+    return (
+      <StreamReportMenuContent
+        authorDid={livestream?.repo}
+        livestream={livestream ? { uri: props.livestreamUri } : undefined}
+        variant={variant}
+      />
+    );
+  }
+  if (props.userUri) {
+    return (
+      <StreamReportMenuContent
+        authorDid={parseUserAtUri(props.userUri) ?? undefined}
+        variant={variant}
+      />
+    );
+  }
+  return null;
 }

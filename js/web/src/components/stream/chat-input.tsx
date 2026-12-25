@@ -9,6 +9,7 @@ import {
 } from "@streamplace/core";
 import {
   IconCornerUpLeft,
+  IconLogin2,
   IconMoodSmile,
   IconSettings,
   IconX,
@@ -569,13 +570,15 @@ export function ChatInput({
 
   if (!isAuthed) {
     return (
-      <button
+      <Button
         type="button"
+        variant="outline"
         onClick={() => useAppStore.getState().openLoginModal()}
-        className="w-full rounded-lg border border-(--color-border) bg-(--color-bg) py-2 text-sm font-medium text-(--color-fg) transition-colors hover:border-(--color-border-strong) hover:bg-(--color-surface-hover)"
+        className="w-full rounded-lg"
       >
         {t("chat-log-in-to")}
-      </button>
+        <IconLogin2 stroke={1.8} className="size-4" />
+      </Button>
     );
   }
 

@@ -116,6 +116,13 @@ it("shows all reported readings and raw fields without a modal or backdrop", asy
   expect(container.textContent).toContain("2.00 s");
 });
 
+it("labels groups that do not have a history chart", async () => {
+  await render({ ...stats, processingDelayMs: 20 });
+  const panel = document.querySelector("[data-player-diagnostics]")!;
+  expect(panel.textContent).toContain("player-stats-group-processing");
+  expect(panel.textContent).toContain("player-stats-group-connection");
+});
+
 it("keeps a metric's color when another reading becomes available", async () => {
   await render({ ...stats, availableBandwidth: 4_000_000 });
   const swatch = () =>

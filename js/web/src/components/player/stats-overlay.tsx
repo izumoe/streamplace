@@ -190,7 +190,7 @@ function StatsReadings({
       aria-label={t(`player-stats-group-${group}`)}
       className="grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,2fr)] items-center gap-x-2"
     >
-      {showChart && (
+      {showChart ? (
         <>
           <h4
             className="text-muted-foreground"
@@ -270,6 +270,13 @@ function StatsReadings({
             </div>
           )}
         </>
+      ) : (
+        <h4
+          className="text-muted-foreground col-span-2"
+          title={t(`player-stats-group-${group}-help`)}
+        >
+          {t(`player-stats-group-${group}`)}
+        </h4>
       )}
       <dl className="col-span-2 space-y-0 text-xs">
         {metrics.map((metric) => (

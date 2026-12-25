@@ -1,7 +1,6 @@
 import { $Typed, AppBskyRichtextFacet } from "@atproto/api";
 import type { LivestreamStore } from "@streamplace/core";
 import {
-  chatMessageOpacity,
   formatBadgeIssuer,
   formatBadgeLabel,
   formatHandle,
@@ -51,20 +50,6 @@ import {
 } from "./stream-notification-provider";
 import { StreamNotifications } from "./stream-notifications";
 
-// Chat ages out on the hour, so a slow tick is plenty: it only exists so the
-// fade and the disappearance happen while the viewer watches, rather than
-// waiting for the next message to arrive and re-render the list.
-const CHAT_EXPIRY_TICK_MS = 30_000;
-
-function useChatExpiryTick(): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), CHAT_EXPIRY_TICK_MS);
-    return () => clearInterval(timer);
-  }, []);
-  return now;
-}
-
 export function ChatPanel({
   store,
   reversed = false,
@@ -90,7 +75,6 @@ export function ChatPanel({
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const anchorRef = useRef<HTMLDivElement | null>(null);
   const [isAtAnchor, setIsAtAnchor] = useState(true);
-  const now = useChatExpiryTick();
   const [newMessageCount, setNewMessageCount] = useState(0);
   const prevChatLenRef = useRef(chat.length);
   const initialScrollDoneRef = useRef(false);
@@ -253,7 +237,7 @@ export function ChatPanel({
                 store={store}
                 isGrouped={isGrouped}
                 issuerProfiles={issuerProfiles}
-                opacity={isAtAnchor ? chatMessageOpacity(msg, now) : 1}
+                opacity={1}
                 moderation={moderation}
               />
             );
@@ -383,7 +367,6 @@ function ChatMessage({
 
       {message.replyTo && (
         <div className="flex gap-2 pl-2">
-          <div className="w-0.5 shrink-0 rounded-full bg-(--color-accent)/30" />
           <div className="min-w-0 flex-1">
             <ReplyBanner parent={message.replyTo} authors={authors} />
           </div>
@@ -392,7 +375,7 @@ function ChatMessage({
 
       <div className={`flex items-start gap-2 ${isGrouped ? "pl-13" : ""}`}>
         {!isGrouped && (
-          <span className="text tabular-nums">
+          <span className="text text-muted-foreground tracking-tighter tabular-nums">
             {formatTime(message.record.createdAt)}
           </span>
         )}

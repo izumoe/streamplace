@@ -64,7 +64,7 @@ export function ChatSidebar({
         <ChatPanel store={store} />
       </SidebarContent>
 
-      <SidebarFooter className="border-t border-(--color-border)">
+      <SidebarFooter className="z-10 pt-0">
         <ChatInput store={store} />
       </SidebarFooter>
     </div>

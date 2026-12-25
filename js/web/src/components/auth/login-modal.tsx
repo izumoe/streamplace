@@ -8,6 +8,7 @@ import {
 import { saveAuthReturnPath } from "@/lib/auth-return";
 import { useSession } from "@/lib/session";
 import { useStore } from "@/lib/store";
+import { useStreamplaceUrl } from "@/lib/store/hooks";
 import { formatHandle, useActorTypeahead, type Actor } from "@streamplace/core";
 import { AtSign, CornerDownLeft } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -26,6 +27,10 @@ export function LoginModal() {
   const [handle, setHandle] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const { actors } = useActorTypeahead(handle);
+
+  const nodeUrl = useStreamplaceUrl();
+
+  const isNodeBlumeTown = nodeUrl?.includes("blume.town");
 
   const suggestion = useMemo<Actor | null>(() => {
     if (actors.length === 0) return null;
@@ -205,7 +210,7 @@ export function LoginModal() {
                     )
                   }
                   onKeyDown={onKeyDown}
-                  placeholder="you.bsky.social"
+                  placeholder="jcsalterego.bsky.social"
                   autoComplete="username"
                   autoCapitalize="none"
                   autoCorrect="false"
@@ -237,13 +242,17 @@ export function LoginModal() {
 
             <p className="pt-1 text-center text-xs text-(--color-fg-muted)">
               By signing in, you agree to the{" "}
-              <a
-                href="/terms"
-                onClick={closeLoginModal}
-                className="underline hover:text-(--color-fg)"
-              >
-                Terms &amp; Acceptable Use
-              </a>
+              {isNodeBlumeTown ? (
+                <a
+                  href="/terms"
+                  onClick={closeLoginModal}
+                  className="text-xs underline hover:text-(--color-fg)"
+                >
+                  Terms &amp; Acceptable Use
+                </a>
+              ) : (
+                "legal documents associated with this node"
+              )}
               .
             </p>
           </form>

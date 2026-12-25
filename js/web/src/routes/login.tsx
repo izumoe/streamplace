@@ -132,7 +132,7 @@ function LoginPage() {
             type="text"
             value={handle}
             onChange={(e) => setHandle(e.target.value)}
-            placeholder="you.bsky.social"
+            placeholder="jcsalterego.bsky.social"
             autoComplete="username"
             required
             className="bg-card mt-1 h-10"

@@ -10,6 +10,7 @@ import { place } from "streamplace";
 import { getDidAccentColor } from "../../lib/color";
 import { formatViewers, isPositiveCount } from "../../lib/format";
 import { useStreamplaceUrl } from "../../lib/store/hooks";
+import { StreamReportMenu } from "./report-dialog";
 
 const ACTIVITY_I18N_KEYS: Record<string, string> = {
   events: "activity-events",
@@ -131,6 +132,7 @@ export function StreamCard({ stream, avatarUrl }: StreamCardProps) {
             {activity ? ` · ${activity}` : ""}
           </div>
         </div>
+        <StreamReportMenu livestreamUri={stream.uri} variant="icon" />
       </div>
     </Link>
   );
