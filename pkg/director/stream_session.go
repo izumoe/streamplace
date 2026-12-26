@@ -377,9 +377,12 @@ func (ss *StreamSession) NewSegment(ctx context.Context, notif *media.NewSegment
 			Filepath:          notif.Segment.ID,
 			Data:              notif.Data,
 			Muxl:              notif.Muxl,
+			MuxlEvents:        notif.MuxlEvents,
 			Published:         notif.Metadata.Published,
 			PlaybackPublished: notif.PlaybackPublished,
 			BatchDuration:     notif.Segment.MediaData.BatchDuration,
+			IngestStart:       notif.IngestStart,
+			SignedAt:          notif.SignedAt,
 		}, sourceTurn)
 	})
 
@@ -1126,8 +1129,11 @@ func (ss *StreamSession) AddToWebRTC(ctx context.Context, spseg *placestream.Seg
 	for _, audio := range spseg.Audio {
 		earlyPackets = earlyPackets || seg.PlaybackPublished && audio.Codec == "opus"
 	}
+	var packetizeDur time.Duration
 	if compatible && !earlyPackets {
+		packetizeStart := time.Now()
 		packet, err := media.Packetize(ctx, ss.cli, seg, 0)
+		packetizeDur = time.Since(packetizeStart)
 		if err != nil {
 			log.Debug(ctx, "source has no compatible WebRTC packets", "error", err)
 		} else {
@@ -1172,10 +1178,12 @@ func (ss *StreamSession) AddToWebRTC(ctx context.Context, spseg *placestream.Seg
 		}
 	}
 
+	laneWaitStart := time.Now()
 	if !tn.wait(ctx) {
 		log.Warn(ctx, "segment abandoned by later segments, not published", "rendition", rendition)
 		return nil
 	}
+	laneWaitDur := time.Since(laneWaitStart)
 	if err := ss.mm.CheckPublisherContext(ctx); err != nil {
 		return err
 	}
@@ -1194,6 +1202,31 @@ func (ss *StreamSession) AddToWebRTC(ctx context.Context, spseg *placestream.Seg
 		}
 		if compatible {
 			ss.bus.PublishSegment(ctx, spseg.Creator, media.RTMPSourceRendition, seg)
+		}
+		if !seg.PlaybackPublished && (!seg.IngestStart.IsZero() || !seg.SignedAt.IsZero()) {
+			now := time.Now()
+			var e2eMS, gopMS, postSignMS int64
+			if !seg.IngestStart.IsZero() {
+				e2eMS = now.Sub(seg.IngestStart).Milliseconds()
+				spmetrics.SegmentE2EAvailableDuration.WithLabelValues(spseg.Creator, "canonical").Observe(float64(e2eMS))
+			}
+			if !seg.SignedAt.IsZero() {
+				postSignMS = now.Sub(seg.SignedAt).Milliseconds()
+				spmetrics.SegmentPostSignDuration.WithLabelValues(spseg.Creator, "canonical").Observe(float64(postSignMS))
+				if !seg.IngestStart.IsZero() {
+					gopMS = seg.SignedAt.Sub(seg.IngestStart).Milliseconds()
+				}
+			}
+			log.Log(ctx, "segment available for playback",
+				"streamer", spseg.Creator,
+				"segmentID", seg.Filepath,
+				"path", "canonical",
+				"e2e_ms", e2eMS,
+				"gop_ms", gopMS,
+				"post_sign_ms", postSignMS,
+				"packetize_ms", packetizeDur.Milliseconds(),
+				"lane_wait_ms", laneWaitDur.Milliseconds(),
+			)
 		}
 	}
 

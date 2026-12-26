@@ -95,7 +95,17 @@ func TestPacketizeCanonicalSegment(t *testing.T) {
 			Muxl: canonical,
 		}, 0)
 		require.NoError(t, err)
-		require.Equal(t, want, got, "canonical and presentation samples have the same bytes and durations")
+		require.Equal(t, want.Duration, got.Duration, "canonical and presentation durations match")
+		// Flat MP4 rounds the movie span to its 1000Hz timescale; canonical keeps exact ticks.
+		require.InDelta(t, want.BatchDuration, got.BatchDuration, float64(time.Millisecond))
+		require.Equal(t, want.Audio, got.Audio, "canonical and presentation audio match")
+		require.Equal(t, want.Stems, got.Stems, "canonical and presentation stems match")
+		require.Len(t, got.Video, len(want.Video))
+		syntheticAUD := []byte{0, 0, 0, 1, 0x09, 0xf0}
+		for i := range want.Video {
+			require.Equal(t, want.Video[i].Duration, got.Video[i].Duration, "sample %d duration matches", i)
+			require.Equal(t, bytes.TrimPrefix(want.Video[i].Data, syntheticAUD), got.Video[i].Data, "sample %d bytes match (ignoring synthetic AUD)", i)
+		}
 		require.NotEmpty(t, got.Video)
 		require.NotEmpty(t, got.Audio)
 		require.Positive(t, got.Duration)

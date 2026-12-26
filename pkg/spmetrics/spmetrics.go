@@ -84,8 +84,24 @@ var SigningDuration = promauto.NewHistogramVec(prometheus.HistogramOpts{
 var SegmentDeliveryDuration = promauto.NewHistogramVec(prometheus.HistogramOpts{
 	Name:    "streamplace_segment_delivery_duration_ms",
 	Help:    "duration of validation and synchronous distribution after signing, in ms",
-	Buckets: []float64{0, 250, 500, 750, 1000, 1250, 1500, 2000, 2500, 3000, 3500, 4000, 4500, 5000, 10000, 20000, 30000, 60000},
+	Buckets: []float64{1, 2, 5, 10, 25, 50, 100, 250, 500, 750, 1000, 1250, 1500, 2000, 2500, 3000, 3500, 4000, 4500, 5000, 10000, 20000, 30000, 60000},
 }, []string{"streamer"})
+
+// SegmentE2EAvailableDuration measures wall-clock time from a GoP's first
+// ingested video packet until the segment is published for playback on the bus.
+var SegmentE2EAvailableDuration = promauto.NewHistogramVec(prometheus.HistogramOpts{
+	Name:    "streamplace_segment_e2e_available_duration_ms",
+	Help:    "duration from first ingested GoP packet to playback availability, in ms",
+	Buckets: []float64{1, 2, 5, 10, 25, 50, 100, 250, 500, 750, 1000, 1250, 1500, 2000, 3000, 5000, 10000},
+}, []string{"streamer", "path"})
+
+// SegmentPostSignDuration measures wall-clock time from signed-segment emission
+// until the segment is published for playback on the bus.
+var SegmentPostSignDuration = promauto.NewHistogramVec(prometheus.HistogramOpts{
+	Name:    "streamplace_segment_post_sign_duration_ms",
+	Help:    "duration from signed segment emission to playback availability, in ms",
+	Buckets: []float64{1, 2, 5, 10, 25, 50, 100, 250, 500, 750, 1000, 1250, 1500, 2000, 3000, 5000, 10000},
+}, []string{"streamer", "path"})
 
 var QueuedTranscodeDuration = promauto.NewGaugeVec(prometheus.GaugeOpts{
 	Name: "streamplace_queued_transcode_duration_ms",

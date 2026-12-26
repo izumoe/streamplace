@@ -125,10 +125,15 @@ type NewSegmentNotification struct {
 	// Muxl is the bare canonical .m4s: blindly concatenatable signed segments
 	// with no container header. Consumers synthesize whatever wrapper they
 	// need. The long-term wire format; Data retires once all consumers are MUXL.
-	Muxl                []byte
-	Metadata            *SegmentMetadata
-	Local               bool
-	PublisherGeneration uint64
+	Muxl                   []byte
+	MuxlEvents             []*muxl.MuxlEvent
+	Metadata               *SegmentMetadata
+	IngestStart            time.Time
+	SignedAt               time.Time
+	ValidateDuration       time.Duration
+	AudioTranscodeDuration time.Duration
+	Local                  bool
+	PublisherGeneration    uint64
 	// PlaybackPublished means the worker's source phase owns playback, so codec
 	// completion must not publish the same GoP to viewers again.
 	PlaybackPublished bool

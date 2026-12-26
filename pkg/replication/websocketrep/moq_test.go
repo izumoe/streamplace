@@ -630,3 +630,18 @@ func TestMoqLite06PeerCompatibility(t *testing.T) {
 		runPair(t, []string{"moq-lite-06"}, nil)
 	})
 }
+
+func TestBatchDurationWindow(t *testing.T) {
+	var w batchDurationWindow
+	require.Zero(t, w.push(0))
+	require.Zero(t, w.push(-time.Second))
+	require.Equal(t, time.Second, w.push(time.Second))
+	require.Equal(t, 2*time.Second, w.push(2*time.Second))
+	// Non-positive values are ignored and do not evict real samples.
+	require.Equal(t, 2*time.Second, w.push(0))
+	// Spike stays active until a full window of shorter segments replaces it.
+	for i := range batchDurationWindowSize - 1 {
+		require.Equal(t, 2*time.Second, w.push(time.Second), "after %d shorter segments", i+1)
+	}
+	require.Equal(t, time.Second, w.push(time.Second), "decays once the spike falls out of the window")
+}

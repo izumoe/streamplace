@@ -28,6 +28,32 @@ import (
 // But for tests, we want (sometimes) to know if there's a problem.
 var FatalSegmentationErrors = false
 
+type segmentTimingKey struct{}
+
+type segmentTiming struct {
+	ingestStart time.Time
+	signedAt    time.Time
+}
+
+func withSegmentTiming(ctx context.Context, t segmentTiming) context.Context {
+	return context.WithValue(ctx, segmentTimingKey{}, t)
+}
+
+func segmentTimingFromContext(ctx context.Context) segmentTiming {
+	t, _ := ctx.Value(segmentTimingKey{}).(segmentTiming)
+	return t
+}
+
+func resolveSegmentTiming(t segmentTiming, fallbackSignedAt time.Time, batchDuration time.Duration) segmentTiming {
+	if t.signedAt.IsZero() {
+		t.signedAt = fallbackSignedAt
+	}
+	if t.ingestStart.IsZero() && !t.signedAt.IsZero() && batchDuration > 0 {
+		t.ingestStart = t.signedAt.Add(-batchDuration)
+	}
+	return t
+}
+
 // element that takes the input stream, muxes to mp4, and signs the result
 func SegmentElem(ctx context.Context, cli *config.CLI, streamer string, doH264Parse bool, cb func(ctx context.Context, buf []byte, now int64) error) (gst.Element, error) {
 	// elem, err := gst.NewElement("splitmuxsink name=splitter async-finalize=true sink-factory=appsink muxer-factory=matroskamux max-size-bytes=1")

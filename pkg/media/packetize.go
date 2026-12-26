@@ -5,9 +5,11 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/abema/go-mp4"
 	"github.com/go-gst/go-gst/pkg/gst"
 	app "github.com/go-gst/go-gst/pkg/gstapp"
 	"github.com/google/uuid"
@@ -57,55 +59,20 @@ func Packetize(ctx context.Context, cli *config.CLI, seg *bus.Seg, videoID uint3
 
 	ctx = log.WithLogValues(ctx, "func", "Packetize", "uuid", uu.String())
 
-	// Keep the main Opus mix and bounded stems, excluding AAC alternatives.
-	// Each selected audio track gets one demux lane without another decode.
-	audio := []muxl.MuxlAudioConfig{{}}
-	var audioStarts []time.Duration
 	if len(seg.Muxl) > 0 {
-		events, err := unwrapMuxlEvents(ctx, seg.Muxl)
-		if err != nil {
-			return nil, err
-		}
-		opusM4s, selected, err := playbackTracks(events, videoID, "avc1", true, true)
-		audio = selected
-		if len(audio) == 0 {
-			audio = []muxl.MuxlAudioConfig{{}}
-		}
-		if err != nil {
-			return nil, fmt.Errorf("select opus audio: %w", err)
-		}
-		// Demux edit lists can rebase each pad independently; retain signed offsets.
-		if len(audio) > 1 {
-			audioStarts = make([]time.Duration, len(audio))
-			for i, config := range audio {
-				id := fmt.Sprint(config.TrackID())
-				for _, event := range events {
-					samples := event.Samples[id]
-					if len(samples.Sizes) == 0 || config.Timescale() == 0 {
-						continue
-					}
-					scale := uint64(config.Timescale())
-					ticks := event.FirstDecodeTimes[id]
-					audioStarts[i] = time.Duration(ticks/scale)*time.Second + time.Duration(ticks%scale)*time.Second/time.Duration(scale)
-					if len(samples.CtsOffsets) > 0 {
-						audioStarts[i] += time.Duration(samples.CtsOffsets[0]) * time.Second / time.Duration(scale)
-					}
-					break
-				}
+		events := seg.MuxlEvents
+		if len(events) == 0 {
+			var err error
+			events, err = unwrapMuxlEvents(ctx, seg.Muxl)
+			if err != nil {
+				return nil, err
 			}
 		}
-		// Supplied rungs keep reordered pictures beyond the flat decode span.
-		format := "flat"
-		if videoID != 0 {
-			format = "fmp4"
-		}
-		var presentation bytes.Buffer
-		if err := muxl.RunMuxlWrap(ctx, bytes.NewReader(opusM4s), format, &presentation); err != nil {
-			return nil, fmt.Errorf("wrap opus segment: %w", err)
-		}
-		seg = &bus.Seg{Filepath: seg.Filepath, Data: presentation.Bytes(), Muxl: opusM4s}
+		return packetizeMuxlEvents(events, videoID)
 	}
 
+	audio := []muxl.MuxlAudioConfig{{}}
+	var audioStarts []time.Duration
 	cli.DumpDebugSegment(ctx, fmt.Sprintf("packetize-input-%s.mp4", uu.String()), bytes.NewReader(seg.Data))
 
 	pipelineSlice := []string{
@@ -433,4 +400,337 @@ func finalizeSampleDurations(raw []rawSample, total time.Duration) []bus.Packeti
 		out[len(out)-1].Duration += total - span
 	}
 	return out
+}
+
+func ticksToDuration(ticks uint64, timescale uint32) time.Duration {
+	if timescale == 0 {
+		return 0
+	}
+	scale := uint64(timescale)
+	return time.Duration(ticks/scale)*time.Second + time.Duration(ticks%scale)*time.Second/time.Duration(scale)
+}
+
+func signedTicksToDuration(ticks int64, timescale uint32) time.Duration {
+	if timescale == 0 {
+		return 0
+	}
+	if ticks < 0 {
+		return -ticksToDuration(uint64(-ticks), timescale)
+	}
+	return ticksToDuration(uint64(ticks), timescale)
+}
+
+func extractAVCConfig(initMP4 []byte) (lengthSize int, sps [][]byte, pps [][]byte, err error) {
+	lengthSize = 4
+	if len(initMP4) == 0 {
+		return lengthSize, nil, nil, nil
+	}
+	r := bytes.NewReader(initMP4)
+	for _, entryType := range []mp4.BoxType{mp4.BoxTypeAvc1(), mp4.StrToBoxType("avc3")} {
+		boxes, err := mp4.ExtractBoxWithPayload(r, nil, mp4.BoxPath{
+			mp4.BoxTypeMoov(),
+			mp4.BoxTypeTrak(),
+			mp4.BoxTypeMdia(),
+			mp4.BoxTypeMinf(),
+			mp4.BoxTypeStbl(),
+			mp4.BoxTypeStsd(),
+			entryType,
+			mp4.BoxTypeAvcC(),
+		})
+		if err != nil {
+			return lengthSize, nil, nil, err
+		}
+		if len(boxes) == 0 {
+			continue
+		}
+		avcc, ok := boxes[0].Payload.(*mp4.AVCDecoderConfiguration)
+		if !ok {
+			continue
+		}
+		lengthSize = int(avcc.LengthSizeMinusOne) + 1
+		if lengthSize < 1 || lengthSize > 4 {
+			lengthSize = 4
+		}
+		for _, s := range avcc.SequenceParameterSets {
+			sps = append(sps, s.NALUnit)
+		}
+		for _, p := range avcc.PictureParameterSets {
+			pps = append(pps, p.NALUnit)
+		}
+		return lengthSize, sps, pps, nil
+	}
+	return lengthSize, nil, nil, nil
+}
+
+func readNALSize(b []byte, lengthSize int) (int, bool) {
+	if len(b) < lengthSize {
+		return 0, false
+	}
+	var n uint32
+	for i := range lengthSize {
+		n = (n << 8) | uint32(b[i])
+	}
+	return int(n), true
+}
+
+func avcToAnnexB(sample []byte, lengthSize int, sps, pps [][]byte) []byte {
+	hasIDR, hasSPS, hasPPS := false, false, false
+	nalCount := 0
+	for off := 0; off < len(sample); {
+		size, ok := readNALSize(sample[off:], lengthSize)
+		if !ok || size <= 0 || off+lengthSize+size > len(sample) {
+			break
+		}
+		nalType := sample[off+lengthSize] & 0x1f
+		switch nalType {
+		case 7:
+			hasSPS = true
+		case 8:
+			hasPPS = true
+		case 5:
+			hasIDR = true
+		}
+		nalCount++
+		off += lengthSize + size
+	}
+	extra := 0
+	prependParams := hasIDR && (!hasSPS || !hasPPS)
+	if prependParams {
+		for _, s := range sps {
+			extra += 4 + len(s)
+		}
+		for _, p := range pps {
+			extra += 4 + len(p)
+		}
+	}
+	out := make([]byte, 0, len(sample)+nalCount*4+extra)
+	insertedParams := !prependParams
+	for off := 0; off < len(sample); {
+		size, ok := readNALSize(sample[off:], lengthSize)
+		if !ok || size <= 0 || off+lengthSize+size > len(sample) {
+			break
+		}
+		nal := sample[off+lengthSize : off+lengthSize+size]
+		nalType := nal[0] & 0x1f
+		// Match h264parse: keep any leading AUD (type 9) before prepended SPS/PPS.
+		if !insertedParams && nalType != 9 {
+			for _, s := range sps {
+				out = append(out, 0, 0, 0, 1)
+				out = append(out, s...)
+			}
+			for _, p := range pps {
+				out = append(out, 0, 0, 0, 1)
+				out = append(out, p...)
+			}
+			insertedParams = true
+		}
+		out = append(out, 0, 0, 0, 1)
+		out = append(out, nal...)
+		off += lengthSize + size
+	}
+	return out
+}
+
+func packetizeMuxlEvents(events []*muxl.MuxlEvent, videoID uint32) (*bus.PacketizedSegment, error) {
+	var initEv *muxl.MuxlEvent
+	var cat *muxl.MuxlCatalog
+	for _, ev := range events {
+		if ev.Type == "init" {
+			initEv = ev
+			if ev.Catalog != nil {
+				cat = ev.Catalog
+			}
+		}
+	}
+	if cat == nil {
+		return nil, fmt.Errorf("canonical segment has no catalog")
+	}
+	videoCfg, ok := primaryVideoTrack(cat, videoID, "avc1")
+	if !ok {
+		return nil, fmt.Errorf("canonical segment has no H264 video track")
+	}
+	allAudio := audioTracks(cat)
+	main := mainAudioGroup(allAudio)
+	var selectedAudio []muxl.MuxlAudioConfig
+	hasMainOpus := false
+	for _, a := range mainAudioTracks(allAudio) {
+		if isOpusCodec(a.Codec) {
+			selectedAudio = append(selectedAudio, a)
+			hasMainOpus = true
+			break
+		}
+	}
+	if !hasMainOpus {
+		return nil, fmt.Errorf("canonical segment has no Opus audio track")
+	}
+	selectedAudio = append(selectedAudio, stemOpusTracks(allAudio)...)
+
+	videoKey := strconv.FormatUint(uint64(videoCfg.TrackID()), 10)
+	var videoInit []byte
+	if initEv != nil {
+		videoInit = initEv.TrackInits[videoKey]
+	}
+	lengthSize, sps, pps, err := extractAVCConfig(videoInit)
+	if err != nil {
+		return nil, fmt.Errorf("extract avcC: %w", err)
+	}
+
+	var videoOutput []rawSample
+	var pendingVideo []byte
+	var videoBatch sampleSpan
+	videoScale := videoCfg.Timescale()
+
+	audioOutput := make([][]rawSample, len(selectedAudio))
+	audioBatches := make([]sampleSpan, len(selectedAudio))
+	audioStarts := make([]time.Duration, len(selectedAudio))
+	audioHasStart := make([]bool, len(selectedAudio))
+	segDur := time.Duration(0)
+
+	for _, ev := range events {
+		if ev.Type != "segment" && ev.Type != "signed-segment" {
+			continue
+		}
+		if trackBytes := ev.Tracks[videoKey]; len(trackBytes) > 0 {
+			samples := ev.Samples[videoKey]
+			dtsTicks := ev.FirstDecodeTimes[videoKey]
+			for i, size32 := range samples.Sizes {
+				if i >= len(samples.Offsets) {
+					return nil, fmt.Errorf("video track %s missing offset for sample %d", videoKey, i)
+				}
+				off := samples.Offsets[i]
+				size := uint64(size32)
+				if off > uint64(len(trackBytes)) || size > uint64(len(trackBytes))-off {
+					return nil, fmt.Errorf("video track %s sample %d out of bounds", videoKey, i)
+				}
+				var durTicks uint32
+				if i < len(samples.Durations) {
+					durTicks = samples.Durations[i]
+				}
+				var cts int32
+				if i < len(samples.CtsOffsets) {
+					cts = samples.CtsOffsets[i]
+				}
+				dts := ticksToDuration(dtsTicks, videoScale)
+				dur := ticksToDuration(uint64(durTicks), videoScale)
+				pts := dts + signedTicksToDuration(int64(cts), videoScale)
+				dtsTicks += uint64(durTicks)
+
+				annexB := avcToAnnexB(trackBytes[off:off+size], lengthSize, sps, pps)
+				if !hasVideoSlice(annexB) {
+					pendingVideo = append(pendingVideo, annexB...)
+					continue
+				}
+				if pendingVideo != nil {
+					annexB = append(pendingVideo, annexB...)
+					pendingVideo = nil
+				}
+				videoOutput = append(videoOutput, rawSample{
+					data:   annexB,
+					ts:     dts,
+					hasTS:  true,
+					bufDur: dur,
+					hasDur: dur > 0,
+				})
+				videoBatch.include(gst.ClockTime(pts), dur)
+			}
+		}
+
+		for k, aCfg := range selectedAudio {
+			aKey := strconv.FormatUint(uint64(aCfg.TrackID()), 10)
+			trackBytes := ev.Tracks[aKey]
+			if len(trackBytes) == 0 {
+				continue
+			}
+			aScale := aCfg.Timescale()
+			samples := ev.Samples[aKey]
+			dtsTicks := ev.FirstDecodeTimes[aKey]
+			for i, size32 := range samples.Sizes {
+				if i >= len(samples.Offsets) {
+					return nil, fmt.Errorf("audio track %s missing offset for sample %d", aKey, i)
+				}
+				off := samples.Offsets[i]
+				size := uint64(size32)
+				if off > uint64(len(trackBytes)) || size > uint64(len(trackBytes))-off {
+					return nil, fmt.Errorf("audio track %s sample %d out of bounds", aKey, i)
+				}
+				var durTicks uint32
+				if i < len(samples.Durations) {
+					durTicks = samples.Durations[i]
+				}
+				var cts int32
+				if i < len(samples.CtsOffsets) {
+					cts = samples.CtsOffsets[i]
+				}
+				dts := ticksToDuration(dtsTicks, aScale)
+				dur := ticksToDuration(uint64(durTicks), aScale)
+				pts := dts + signedTicksToDuration(int64(cts), aScale)
+				if !audioHasStart[k] {
+					audioStarts[k] = pts
+					audioHasStart[k] = true
+				}
+				dtsTicks += uint64(durTicks)
+
+				sampleData := bytes.Clone(trackBytes[off : off+size])
+				audioOutput[k] = append(audioOutput[k], rawSample{
+					data:   sampleData,
+					ts:     dts,
+					hasTS:  true,
+					bufDur: dur,
+					hasDur: dur > 0,
+				})
+				audioBatches[k].include(gst.ClockTime(pts), dur)
+				if aCfg.AlternateGroup == main {
+					segDur += dur
+				}
+			}
+		}
+	}
+
+	var videoDuration time.Duration
+	if len(videoOutput) > 0 {
+		first, last := videoOutput[0], videoOutput[len(videoOutput)-1]
+		if first.hasTS && last.hasTS {
+			videoDuration = last.ts - first.ts + last.bufDur
+		}
+	}
+	video := finalizeSampleDurations(videoOutput, videoDuration)
+	duration := segDur
+	if duration == 0 {
+		for _, s := range video {
+			duration += s.Duration
+		}
+	}
+	batch := videoBatch
+	for _, ab := range audioBatches {
+		if ab.valid {
+			batch.include(gst.ClockTime(ab.start), ab.end-ab.start)
+		}
+	}
+	packet := &bus.PacketizedSegment{Video: video, Duration: duration, BatchDuration: batch.end - batch.start}
+	var mainStart time.Duration
+	for k, aCfg := range selectedAudio {
+		if aCfg.AlternateGroup == main {
+			mainStart = audioStarts[k]
+			break
+		}
+	}
+	for k, aCfg := range selectedAudio {
+		span := audioBatches[k]
+		total := span.end - span.start
+		if aCfg.AlternateGroup == main {
+			total = segDur
+		}
+		samples := finalizeSampleDurations(audioOutput[k], total)
+		if aCfg.AlternateGroup == main {
+			packet.Audio = samples
+		} else {
+			packet.Stems = append(packet.Stems, bus.PacketizedStem{
+				Group:  aCfg.AlternateGroup,
+				Offset: audioStarts[k] - mainStart,
+				Audio:  samples,
+			})
+		}
+	}
+	sort.Slice(packet.Stems, func(i, j int) bool { return packet.Stems[i].Group < packet.Stems[j].Group })
+	return packet, nil
 }

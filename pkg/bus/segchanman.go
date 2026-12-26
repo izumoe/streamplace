@@ -7,6 +7,7 @@ import (
 
 	"go.opentelemetry.io/otel"
 	"stream.place/streamplace/pkg/log"
+	"stream.place/streamplace/pkg/muxl"
 	"stream.place/streamplace/pkg/spmetrics"
 )
 
@@ -14,9 +15,12 @@ import (
 
 type Seg struct {
 	Filepath          string
-	Data              []byte        // presentation flat MP4
-	Muxl              []byte        // bare canonical .m4s (blindly concatenatable)
+	Data              []byte // presentation flat MP4
+	Muxl              []byte // bare canonical .m4s (blindly concatenatable)
+	MuxlEvents        []*muxl.MuxlEvent
 	BatchDuration     time.Duration // sample PTS span across all signed source tracks
+	IngestStart       time.Time     // wall-clock when the GoP's first packet entered ingest
+	SignedAt          time.Time     // wall-clock when the signed GoP was emitted
 	PacketizedData    *PacketizedSegment
 	Published         bool
 	PlaybackPublished bool

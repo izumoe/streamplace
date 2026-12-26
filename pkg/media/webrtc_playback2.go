@@ -178,8 +178,9 @@ func (mm *MediaManager) WebRTCPlayback2(ctx context.Context, user string, rendit
 		var backlog atomic.Int64
 
 		type playbackSegment struct {
-			packet    *bus.PacketizedSegment
-			audioOnly bool
+			packet      *bus.PacketizedSegment
+			audioOnly   bool
+			ingestStart time.Time
 		}
 		packetQueue := make(chan playbackSegment, 1024)
 		go func() {
@@ -216,7 +217,7 @@ func (mm *MediaManager) WebRTCPlayback2(ctx context.Context, user string, rendit
 					}
 					backlog.Add(int64(file.PacketizedData.Duration))
 					select {
-					case packetQueue <- playbackSegment{packet: file.PacketizedData, audioOnly: file.AudioOnly}:
+					case packetQueue <- playbackSegment{packet: file.PacketizedData, audioOnly: file.AudioOnly, ingestStart: file.IngestStart}:
 					case <-ctx.Done():
 						backlog.Add(-int64(file.PacketizedData.Duration))
 						return
@@ -330,7 +331,11 @@ func (mm *MediaManager) WebRTCPlayback2(ctx context.Context, user string, rendit
 				packet := segment.packet
 				queuedDuration := max(time.Duration(backlog.Load())-packet.Duration, 0)
 				scalar := getPlaybackRate(queuedDuration)
-				log.Debug(ctx, "playback backlog", "backlog", queuedDuration, "scalar", scalar)
+				if !segment.ingestStart.IsZero() {
+					log.Debug(ctx, "playback backlog", "backlog", queuedDuration, "scalar", scalar, "e2e_send_ms", time.Since(segment.ingestStart).Milliseconds())
+				} else {
+					log.Debug(ctx, "playback backlog", "backlog", queuedDuration, "scalar", scalar)
+				}
 				now := time.Now()
 				audioStart, videoStart := audioDeadline, videoDeadline
 				if audioStart.IsZero() {
@@ -599,16 +604,25 @@ func (p *samplePacer) writeSamples(ctx context.Context, track *webrtc.TrackLocal
 	return nil
 }
 
-// getPlaybackRate returns a playback rate that eases from 1.0 to 1.5 between 7 and 60 seconds
+// getPlaybackRate returns a playback rate that absorbs small jitter up to
+// 250ms, eases from 1.0 to 1.15 between 250ms and 2s, and ramps from 1.15 to
+// 1.5 between 2s and 10s so transient backlogs drain instead of sticking.
 func getPlaybackRate(dur time.Duration) float64 {
+	const (
+		deadband = 250 * time.Millisecond
+		gentle   = 2 * time.Second
+		maxBack  = 10 * time.Second
+	)
 	switch {
-	case dur <= 7*time.Second:
+	case dur <= deadband:
 		return 1.0
-	case dur >= 60*time.Second:
-		return 1.5
+	case dur < gentle:
+		progress := float64(dur-deadband) / float64(gentle-deadband)
+		return 1.0 + (0.15 * progress)
+	case dur < maxBack:
+		progress := float64(dur-gentle) / float64(maxBack-gentle)
+		return 1.15 + (0.35 * progress)
 	default:
-		// Linear interpolation between (7,1.0) and (60,1.5)
-		progress := (float64(dur) - float64(7*time.Second)) / (float64(60*time.Second) - float64(7*time.Second))
-		return 1.0 + (0.5 * progress)
+		return 1.5
 	}
 }

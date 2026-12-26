@@ -66,6 +66,23 @@ describe("MoQ playback floor", () => {
     expect(floors).toEqual([562, 562, 562, 763]);
   });
 
+  it("decays the playback floor after a spike when batch duration drops", () => {
+    let floor = getMoqPlaybackFloor({ streamplace: { batchDurationMs: 2000 } });
+    expect(floor).toBe(2200);
+    // Small drop within the 200ms reserve holds the floor steady.
+    floor = getMoqPlaybackFloor(
+      { streamplace: { batchDurationMs: 2000 } },
+      floor,
+    );
+    expect(floor).toBe(2200);
+    // Larger decay drops the floor down to batchDurationMs + 200ms.
+    floor = getMoqPlaybackFloor(
+      { streamplace: { batchDurationMs: 1000 } },
+      floor,
+    );
+    expect(floor).toBe(1200);
+  });
+
   it("starts with a fresh reserve for a new broadcast", () => {
     expect(getMoqPlaybackFloor({ streamplace: { batchDurationMs: 400 } })).toBe(
       600,

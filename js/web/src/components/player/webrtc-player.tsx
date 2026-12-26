@@ -288,6 +288,7 @@ export function WebRTCPlayer({
       const progress = new WebRTCMediaProgress(STUCK_THRESHOLD_MS);
       let lastBytesReceived = 0;
       let lastBitrateSampleTime = 0;
+      let lastVideoStats: InboundRtpStats | undefined;
 
       statsIntervalRef.current = setInterval(async () => {
         if (cancelled || pc !== pcRef.current) return;
@@ -295,6 +296,7 @@ export function WebRTCPlayer({
           const stats = await pc.getStats();
           if (cancelled || pc !== pcRef.current) return;
           let framesReceived = 0;
+          let framesDropped = 0;
           const inbound: InboundRtpStats[] = [];
           let width = 0;
           let height = 0;
@@ -308,8 +310,10 @@ export function WebRTCPlayer({
             const kind = r.mediaType ?? r.kind ?? "";
             inbound.push(r);
             if (kind === "video") {
-              timing = getWebRTCVideoTiming(r);
+              timing = getWebRTCVideoTiming(r, lastVideoStats);
+              lastVideoStats = r;
               framesReceived = r.framesReceived ?? 0;
+              framesDropped = r.framesDropped ?? 0;
               width = r.frameWidth ?? 0;
               height = r.frameHeight ?? 0;
               bytesReceived = r.bytesReceived ?? 0;
@@ -377,7 +381,7 @@ export function WebRTCPlayer({
             viewportHeight:
               typeof window === "undefined" ? 0 : window.innerHeight,
             buffered,
-            droppedFrames: 0,
+            droppedFrames: framesDropped,
             totalFrames: framesReceived,
             fps,
             bitrate,

@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"sync"
+	"time"
 
 	"github.com/go-gst/go-gst/pkg/gst"
 	app "github.com/go-gst/go-gst/pkg/gstapp"
@@ -61,6 +63,9 @@ func muxlSignSegmentElem(ctx context.Context, cli *config.CLI, signStream SignSe
 		return nil, nil, fmt.Errorf("failed to add mp4mux to bin")
 	}
 
+	var gopStartsMu sync.Mutex
+	var gopStarts []time.Time
+	var sawFirst bool
 	for i := range videoTrackCount {
 		videoPad := elem.RequestPadSimple("video_%u")
 		if videoPad == nil {
@@ -72,6 +77,26 @@ func muxlSignSegmentElem(ctx context.Context, cli *config.CLI, signStream SignSe
 		videoGhost := gst.NewGhostPad(fmt.Sprintf("video_%d", i), videoPad)
 		if videoGhost == nil || !bin.AddPad(videoGhost) {
 			return nil, nil, fmt.Errorf("failed to add video ghost pad %d", i)
+		}
+		if i == 0 {
+			videoGhost.AddProbe(gst.PadProbeTypeBuffer, func(_ gst.Pad, info *gst.PadProbeInfo) gst.PadProbeReturn {
+				buf := info.GetBuffer()
+				if buf == nil {
+					return gst.PadProbeOK
+				}
+				defer gst.UnsafeBufferUnref(buf)
+				isKey := !buf.HasFlags(gst.BufferFlagDeltaUnit)
+				gopStartsMu.Lock()
+				if !sawFirst || isKey {
+					sawFirst = true
+					if len(gopStarts) >= 64 {
+						gopStarts = append(gopStarts[:0], gopStarts[1:]...)
+					}
+					gopStarts = append(gopStarts, time.Now())
+				}
+				gopStartsMu.Unlock()
+				return gst.PadProbeOK
+			})
 		}
 	}
 	audioPad := elem.RequestPadSimple("audio_%u")
@@ -138,7 +163,18 @@ func muxlSignSegmentElem(ctx context.Context, cli *config.CLI, signStream SignSe
 			pending = pending[:0]
 			clear(contributed[:])
 			cli.DumpDebugSegment(drainCtx, "muxl_signed_segment.m4s", bytes.NewReader(segment))
-			if err := onSegment(drainCtx, segment); err != nil {
+			var ingestStart time.Time
+			gopStartsMu.Lock()
+			if len(gopStarts) > 0 {
+				ingestStart = gopStarts[0]
+				gopStarts = gopStarts[1:]
+			}
+			gopStartsMu.Unlock()
+			segCtx := withSegmentTiming(drainCtx, segmentTiming{
+				ingestStart: ingestStart,
+				signedAt:    time.Now(),
+			})
+			if err := onSegment(segCtx, segment); err != nil {
 				log.Error(drainCtx, "error handling signed segment", "error", err)
 			}
 		}

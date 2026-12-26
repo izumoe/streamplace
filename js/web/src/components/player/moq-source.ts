@@ -52,11 +52,13 @@ export function getMoqPlaybackFloor(
 ) {
   const duration = getMoqBatchDuration(catalog);
   if (duration === undefined) return;
-  // Keep playing through small cadence changes that fit the allocated reserve.
+  // Keep playing through small cadence changes that fit the allocated reserve,
+  // but step down once a decayed batch duration drops below the current floor.
+  const target = duration + PLAYBACK_SCHEDULING_RESERVE_MS;
   const floor =
-    current !== undefined && duration <= current
+    current !== undefined && duration <= current && target >= current
       ? current
-      : duration + PLAYBACK_SCHEDULING_RESERVE_MS;
+      : target;
   return floor < STALL_TIMEOUT_MS ? floor : undefined;
 }
 

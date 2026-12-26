@@ -28,6 +28,7 @@ import (
 	"stream.place/streamplace/pkg/localdb"
 	"stream.place/streamplace/pkg/log"
 	"stream.place/streamplace/pkg/muxl"
+	"stream.place/streamplace/pkg/spmetrics"
 )
 
 // segmentValidation mirrors one entry of muxl-sign `verify`'s output: the
@@ -69,6 +70,7 @@ func (mm *MediaManager) validateMP4(ctx context.Context, input io.Reader, local 
 		return fmt.Errorf("failed to read input: %w", err)
 	}
 
+	validateStart := time.Now()
 	vs, playable, err := mm.validateSource(ctx, buf, local, streamer)
 	if err != nil {
 		return err
@@ -76,6 +78,11 @@ func (mm *MediaManager) validateMP4(ctx context.Context, input io.Reader, local 
 	if vs == nil {
 		return nil // already have this segment
 	}
+	timing := resolveSegmentTiming(segmentTimingFromContext(ctx), vs.meta.StartTime.Time(), vs.mediaData.BatchDuration)
+	vs.ingestStart = timing.ingestStart
+	vs.signedAt = timing.signedAt
+	vs.validateDone = time.Now()
+	vs.validateDuration = vs.validateDone.Sub(validateStart)
 
 	// Complete the segment to carry both AAC and Opus. A single-codec segment is
 	// fed to the stream's continuous transcoder, which distributes the completed
@@ -109,6 +116,11 @@ type validatedSegment struct {
 	local               bool
 	playbackPublished   bool
 	publisherGeneration uint64
+	muxlEvents          []*muxl.MuxlEvent
+	ingestStart         time.Time
+	signedAt            time.Time
+	validateDone        time.Time
+	validateDuration    time.Duration
 }
 
 // Source and completed frames each pass the normal validation gates. They do
@@ -131,22 +143,20 @@ func (mm *MediaManager) consumeSourcePhase(ctx context.Context, segment []byte, 
 		vs.playbackPublished = earlyPlayback
 		return nil, mm.distributeSegment(ctx, vs, segment, playable)
 	}
+	timing := resolveSegmentTiming(segmentTimingFromContext(ctx), vs.meta.StartTime.Time(), vs.mediaData.BatchDuration)
 	seg := &bus.Seg{
 		Filepath:      vs.label,
 		Data:          playable,
 		Muxl:          segment,
+		MuxlEvents:    vs.muxlEvents,
 		BatchDuration: vs.mediaData.BatchDuration,
+		IngestStart:   timing.ingestStart,
+		SignedAt:      timing.signedAt,
 		Published:     vs.meta.Published,
 	}
-	packetInput := seg
-	if len(vs.mediaData.Video) == 1 && vs.mediaData.Video[0].Codec == "h264" &&
-		len(vs.mediaData.Audio) == 1 && vs.mediaData.Audio[0].Codec == "opus" {
-		// This validated presentation already contains exactly the WebRTC tracks.
-		presentation := *seg
-		presentation.Muxl = nil
-		packetInput = &presentation
-	}
-	packet, err := Packetize(ctx, mm.cli, packetInput, 0)
+	packetizeStart := time.Now()
+	packet, err := Packetize(ctx, mm.cli, seg, 0)
+	packetizeDur := time.Since(packetizeStart)
 	if err != nil {
 		log.Debug(ctx, "source has no compatible WebRTC packets", "error", err)
 	} else {
@@ -159,6 +169,30 @@ func (mm *MediaManager) consumeSourcePhase(ctx context.Context, segment []byte, 
 	if seg.PacketizedData != nil {
 		mm.bus.PublishSegment(ctx, vs.repoDID, WebRTCSourceRendition, seg)
 	}
+	now := time.Now()
+	var e2eMS, gopMS, postSignMS int64
+	if !timing.ingestStart.IsZero() {
+		e2e := now.Sub(timing.ingestStart)
+		e2eMS = e2e.Milliseconds()
+		spmetrics.SegmentE2EAvailableDuration.WithLabelValues(vs.repoDID, "early").Observe(float64(e2eMS))
+	}
+	if !timing.signedAt.IsZero() {
+		postSign := now.Sub(timing.signedAt)
+		postSignMS = postSign.Milliseconds()
+		spmetrics.SegmentPostSignDuration.WithLabelValues(vs.repoDID, "early").Observe(float64(postSignMS))
+		if !timing.ingestStart.IsZero() {
+			gopMS = timing.signedAt.Sub(timing.ingestStart).Milliseconds()
+		}
+	}
+	log.Log(ctx, "segment available for playback",
+		"user", vs.repoDID,
+		"segmentID", vs.label,
+		"path", "early",
+		"e2e_ms", e2eMS,
+		"gop_ms", gopMS,
+		"post_sign_ms", postSignMS,
+		"packetize_ms", packetizeDur.Milliseconds(),
+	)
 	return seg, nil
 }
 
@@ -288,6 +322,7 @@ func (mm *MediaManager) validateSource(ctx context.Context, buf []byte, local bo
 		signingKeyDID:       signingKeyDID,
 		local:               local,
 		publisherGeneration: generation,
+		muxlEvents:          valid.MuxlEvents,
 	}, valid.Playable, nil
 }
 
@@ -367,30 +402,32 @@ func (mm *MediaManager) distributeSegment(ctx context.Context, vs *validatedSegm
 	// pass through verbatim in the mdat envelope. Replication forwarders instead
 	// ship the bare canonical Muxl bytes (see the iroh and websocket senders),
 	// which a receiving node re-validates unchanged.
+	feedCtx := context.WithoutCancel(ctx)
+	var events []*muxl.MuxlEvent
+	var feedErr error
+	if playable != nil && len(vs.muxlEvents) > 0 {
+		events = vs.muxlEvents
+	} else {
+		events, feedErr = unwrapMuxlEvents(feedCtx, seg)
+	}
+	var audioTranscodeDur time.Duration
 	if playable == nil {
-		var flat bytes.Buffer
-		if err := muxl.RunMuxlWrap(ctx, bytes.NewReader(seg), "flat", &flat); err != nil {
-			return fmt.Errorf("wrap segment for distribution: %w", err)
+		if !vs.validateDone.IsZero() {
+			audioTranscodeDur = time.Since(vs.validateDone)
 		}
-		playable = flat.Bytes()
+		playable = seg
+	}
+	if feedErr != nil {
+		events = nil
+		log.Error(ctx, "live-hls: window feed failed", "streamer", vs.repoDID, "error", feedErr)
+	} else if !vs.local {
+		// Renditions arrive independently of replicated sources. Their audio must
+		// be available before any source subscriber starts distribution.
+		mm.rememberSourceAudio(vs.repoDID, vs.label, events)
 	}
 	if vs.local {
 		if err := mm.CheckPublisherGeneration(vs.repoDID, vs.publisherGeneration); err != nil {
 			return err
-		}
-	}
-
-	feedCtx := context.WithoutCancel(ctx)
-	var events []*muxl.MuxlEvent
-	var feedErr error
-	if !vs.local {
-		events, feedErr = unwrapMuxlEvents(feedCtx, seg)
-		if feedErr != nil {
-			log.Error(ctx, "live-hls: window feed failed", "streamer", vs.repoDID, "error", feedErr)
-		} else {
-			// Renditions arrive independently of replicated sources. Their audio must
-			// be available before any source subscriber starts distribution.
-			mm.rememberSourceAudio(vs.repoDID, vs.label, events)
 		}
 	}
 	hlsReady := make(chan struct{})
@@ -398,13 +435,18 @@ func (mm *MediaManager) distributeSegment(ctx context.Context, vs *validatedSegm
 	previousHLS := mm.bufferSegmentLocked(vs.repoDID, meta.StartTime.Time(), meta.Published, vs.local, seg, vs.publisherGeneration, vs.label, hlsReady)
 
 	mm.notifySubscribers(ctx, &NewSegmentNotification{
-		Segment:             dbSeg,
-		Data:                playable,
-		Muxl:                seg,
-		Metadata:            meta,
-		Local:               vs.local,
-		PublisherGeneration: vs.publisherGeneration,
-		PlaybackPublished:   vs.playbackPublished,
+		Segment:                dbSeg,
+		Data:                   playable,
+		Muxl:                   seg,
+		MuxlEvents:             events,
+		Metadata:               meta,
+		IngestStart:            vs.ingestStart,
+		SignedAt:               vs.signedAt,
+		ValidateDuration:       vs.validateDuration,
+		AudioTranscodeDuration: audioTranscodeDur,
+		Local:                  vs.local,
+		PublisherGeneration:    vs.publisherGeneration,
+		PlaybackPublished:      vs.playbackPublished,
 	})
 	mm.segBuffersMut.Unlock()
 	go func() {
@@ -412,15 +454,34 @@ func (mm *MediaManager) distributeSegment(ctx context.Context, vs *validatedSegm
 		if previousHLS != nil {
 			<-previousHLS
 		}
-		if vs.local {
-			mm.feedLiveWindow(feedCtx, vs.repoDID, seg, meta.StartTime.Time(), meta.Published)
-		} else if feedErr == nil {
+		if feedErr == nil {
 			mm.feedLiveWindowEvents(feedCtx, vs.repoDID, events, meta.StartTime.Time(), meta.Published)
 		}
 	}()
 
 	aqt := aqtime.FromTime(meta.StartTime.Time())
-	log.Log(ctx, "successfully ingested segment", "user", vs.repoDID, "signingKey", vs.signingKeyDID, "timestamp", aqt.FileSafeString(), "segmentID", vs.label)
+	now := time.Now()
+	var gopMS, postSignMS, e2eIngestMS int64
+	if !vs.signedAt.IsZero() {
+		postSignMS = now.Sub(vs.signedAt).Milliseconds()
+		if !vs.ingestStart.IsZero() {
+			gopMS = vs.signedAt.Sub(vs.ingestStart).Milliseconds()
+		}
+	}
+	if !vs.ingestStart.IsZero() {
+		e2eIngestMS = now.Sub(vs.ingestStart).Milliseconds()
+	}
+	log.Log(ctx, "successfully ingested segment",
+		"user", vs.repoDID,
+		"signingKey", vs.signingKeyDID,
+		"timestamp", aqt.FileSafeString(),
+		"segmentID", vs.label,
+		"gop_ms", gopMS,
+		"validate_ms", vs.validateDuration.Milliseconds(),
+		"audio_transcode_ms", audioTranscodeDur.Milliseconds(),
+		"post_sign_ms", postSignMS,
+		"e2e_ingest_ms", e2eIngestMS,
+	)
 	return nil
 }
 
@@ -472,8 +533,9 @@ func (mm *MediaManager) isWarningBlocked(warning string) bool {
 }
 
 type ValidationResult struct {
-	// Playable is the flat MP4 used to validate the source media.
+	// Playable holds the canonical segment bytes for downstream consumers.
 	Playable         []byte
+	MuxlEvents       []*muxl.MuxlEvent
 	Pub              *atcrypto.PublicKeyK256
 	Meta             *SegmentMetadata
 	MediaData        *localdb.SegmentMediaData
@@ -486,20 +548,15 @@ type ValidationResult struct {
 func ValidateMP4Media(ctx context.Context, buf []byte) (*ValidationResult, error) {
 	g, ctx := errgroup.WithContext(ctx)
 	var mediaData *localdb.SegmentMediaData
-	var playable []byte
+	var events []*muxl.MuxlEvent
 	var validationResult *ValidationResult
 	g.Go(func() error {
-		// gstreamer needs a parseable MP4, but the bytes on the wire/disk are
-		// bare canonical .m4s. Synthesize a flat MP4 header over them — the
-		// per-track uuid-prefixed segments land in the mdat envelope with
-		// correct co64 offsets, exactly the shape qtdemux already parses.
-		var flat bytes.Buffer
-		if err := muxl.RunMuxlWrap(ctx, bytes.NewReader(buf), "flat", &flat); err != nil {
-			return fmt.Errorf("wrap segment for media parse: %w", err)
-		}
 		var err error
-		playable = flat.Bytes()
-		mediaData, err = ValidateMP4MediaData(ctx, playable)
+		events, err = unwrapMuxlEvents(ctx, buf)
+		if err != nil {
+			return fmt.Errorf("unwrap segment for media parse: %w", err)
+		}
+		mediaData, err = parseMuxlEventsMediaData(events)
 		return err
 	})
 	g.Go(func() error {
@@ -511,11 +568,9 @@ func ValidateMP4Media(ctx context.Context, buf []byte) (*ValidationResult, error
 	if err != nil {
 		return nil, err
 	}
-	if err := readAudioTrackMetadata(playable, mediaData); err != nil {
-		return nil, fmt.Errorf("read signed audio metadata: %w", err)
-	}
 	validationResult.MediaData = mediaData
-	validationResult.Playable = playable
+	validationResult.Playable = buf
+	validationResult.MuxlEvents = events
 	for _, video := range mediaData.Video {
 		video.SigningKey = validationResult.trackSigningKeys[video.TrackID]
 	}

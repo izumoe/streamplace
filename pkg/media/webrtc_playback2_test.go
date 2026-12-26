@@ -567,3 +567,21 @@ func TestClaimPrelivePlayback(t *testing.T) {
 	require.True(t, mm.ClaimPrelivePlayback("streamer", newer, ""), "HLS on the session still plays")
 	require.True(t, mm.ClaimPrelivePlayback("streamer", newer, conn2))
 }
+
+func TestGetPlaybackRate(t *testing.T) {
+	cases := []struct {
+		dur  time.Duration
+		want float64
+	}{
+		{0, 1.0},
+		{250 * time.Millisecond, 1.0},
+		{1 * time.Second, 1.0 + 0.15*(750.0/1750.0)},
+		{2 * time.Second, 1.15},
+		{6 * time.Second, 1.325},
+		{10 * time.Second, 1.5},
+		{60 * time.Second, 1.5},
+	}
+	for _, tc := range cases {
+		require.InDelta(t, tc.want, getPlaybackRate(tc.dur), 1e-9, "dur=%s", tc.dur)
+	}
+}

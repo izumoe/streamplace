@@ -245,7 +245,8 @@ func (r *WebsocketReplicator) serveTracks(ctx context.Context, streamer, sourceC
 	// The tracks of one source segment share a group sequence, which is
 	// how a peer puts the segment back together (see consumeSource).
 	var sequence uint64
-	var batchDuration time.Duration
+	var batchWindow batchDurationWindow
+	var publishedBatchDuration time.Duration
 	var sourceID string
 	for {
 		var err error
@@ -261,7 +262,7 @@ func (r *WebsocketReplicator) serveTracks(ctx context.Context, streamer, sourceC
 					continue
 				}
 				if sourceChannel == media.PlaybackSourceRendition {
-					err = tracks.publishPlayback(ctx, broadcast, seg.Muxl, stems, false)
+					err = tracks.publishPlayback(ctx, broadcast, seg.Muxl, seg.MuxlEvents, stems, false)
 				} else {
 					err = tracks.publishAudioAddendum(ctx, broadcast, seg.Muxl)
 				}
@@ -289,29 +290,40 @@ func (r *WebsocketReplicator) serveTracks(ctx context.Context, streamer, sourceC
 			// CMAF passthrough has no native handoff-jitter measurement. Tell
 			// browser playback how much signed media arrives in one burst,
 			// before any catalog or media from that batch becomes reachable.
-			if sourceChannel == media.PlaybackSourceRendition && seg.BatchDuration > batchDuration {
-				batchDuration = seg.BatchDuration
-				milliseconds := batchDuration / time.Millisecond
-				if batchDuration%time.Millisecond != 0 {
-					milliseconds++
-				}
-				if stems != nil {
-					stems.batch = batchDuration
-				} else if cat, err := moqmedia.NewCatalogProducer(broadcast); err != nil {
-					log.Warn(ctx, "moq: could not publish playback timing", "streamer", streamer, "error", err)
-					return
-				} else if err := cat.SetSection("streamplace", struct {
-					BatchDurationMS int64 `json:"batchDurationMs"`
-				}{BatchDurationMS: int64(milliseconds)}); err != nil {
-					log.Warn(ctx, "moq: could not publish playback timing", "streamer", streamer, "error", err)
-					return
+			// Track the max over a short sliding window so a single spiky GoP
+			// does not permanently pin the client playout floor.
+			if sourceChannel == media.PlaybackSourceRendition && seg.BatchDuration > 0 {
+				if next := batchWindow.push(seg.BatchDuration); next != publishedBatchDuration {
+					publishedBatchDuration = next
+					milliseconds := publishedBatchDuration / time.Millisecond
+					if publishedBatchDuration%time.Millisecond != 0 {
+						milliseconds++
+					}
+					if stems != nil {
+						stems.batch = publishedBatchDuration
+					} else if cat, err := moqmedia.NewCatalogProducer(broadcast); err != nil {
+						log.Warn(ctx, "moq: could not publish playback timing", "streamer", streamer, "error", err)
+						return
+					} else if err := cat.SetSection("streamplace", struct {
+						BatchDurationMS int64 `json:"batchDurationMs"`
+					}{BatchDurationMS: int64(milliseconds)}); err != nil {
+						log.Warn(ctx, "moq: could not publish playback timing", "streamer", streamer, "error", err)
+						return
+					}
 				}
 			}
 			sourceID = seg.Filepath
 			n := sequence
 			sequence++
 			if sourceChannel == media.PlaybackSourceRendition {
-				err = tracks.publishPlayback(ctx, broadcast, seg.Muxl, stems, true)
+				err = tracks.publishPlayback(ctx, broadcast, seg.Muxl, seg.MuxlEvents, stems, true)
+				if err == nil && !seg.IngestStart.IsZero() {
+					var postSignMS int64
+					if !seg.SignedAt.IsZero() {
+						postSignMS = time.Since(seg.SignedAt).Milliseconds()
+					}
+					log.Debug(ctx, "moq: published playback segment", "streamer", streamer, "segmentID", seg.Filepath, "e2e_ms", time.Since(seg.IngestStart).Milliseconds(), "post_sign_ms", postSignMS)
+				}
 			} else {
 				err = tracks.publish(ctx, broadcast, seg.Muxl, h264Only, func(t *official.CMAFProducer) (*official.CMAFGroupProducer, error) { return t.CreateGroup(n) })
 			}
@@ -320,7 +332,7 @@ func (r *WebsocketReplicator) serveTracks(ctx context.Context, streamer, sourceC
 				continue
 			}
 			if sourceChannel == media.PlaybackSourceRendition {
-				err = tracks.publishPlayback(ctx, broadcast, seg.Muxl, stems, false)
+				err = tracks.publishPlayback(ctx, broadcast, seg.Muxl, seg.MuxlEvents, stems, false)
 			} else {
 				err = tracks.publish(ctx, broadcast, seg.Muxl, false, (*official.CMAFProducer).AppendGroup)
 			}
@@ -483,30 +495,46 @@ func (ts moqTracks) publishTrack(ctx context.Context, broadcast *official.Broadc
 	return nil
 }
 
+// batchDurationWindow retains the most recent positive segment batch
+// durations and reports their maximum so a single spiky GoP cannot
+// permanently inflate the advertised MoQ playout floor.
+const batchDurationWindowSize = 8
+
+type batchDurationWindow struct {
+	values [batchDurationWindowSize]time.Duration
+	count  int
+	next   int
+}
+
+func (w *batchDurationWindow) push(d time.Duration) time.Duration {
+	if d > 0 {
+		w.values[w.next] = d
+		w.next = (w.next + 1) % len(w.values)
+		if w.count < len(w.values) {
+			w.count++
+		}
+	}
+	var peak time.Duration
+	for i := range w.count {
+		if w.values[i] > peak {
+			peak = w.values[i]
+		}
+	}
+	return peak
+}
+
 // Playback groups begin at a video sync sample; peer groups retain their
 // shared admission sequence so consumeSource can reassemble them.
-func (ts moqTracks) publishPlayback(ctx context.Context, broadcast *official.BroadcastProducer, seg []byte, stems *moqAudioStems, source bool) error {
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	events := make(chan *muxl.MuxlEvent, 16)
-	done := make(chan error, 1)
-	go func() {
-		err := muxl.RunMuxlUnwrapEvents(ctx, bytes.NewReader(seg), events)
-		close(events)
-		done <- err
-	}()
+func (ts moqTracks) publishPlayback(ctx context.Context, broadcast *official.BroadcastProducer, seg []byte, cached []*muxl.MuxlEvent, stems *moqAudioStems, source bool) error {
 	var init *muxl.MuxlEvent
 	var publishErr error
-	for event := range events {
-		if publishErr != nil {
-			continue
-		}
+	handleEvent := func(event *muxl.MuxlEvent) error {
 		if event.Type == "init" {
 			init = event
 			if stems != nil && source && init.Catalog != nil && init.Catalog.Audio != nil {
-				publishErr = stems.configure(init.Catalog, ts)
+				return stems.configure(init.Catalog, ts)
 			}
-			continue
+			return nil
 		}
 		write := func(target moqTracks, producer *official.BroadcastProducer, name string, id uint32, video bool) error {
 			key := strconv.FormatUint(uint64(id), 10)
@@ -547,44 +575,66 @@ func (ts moqTracks) publishPlayback(ctx context.Context, broadcast *official.Bro
 			return nil
 		}
 		if init == nil || init.Catalog == nil {
-			publishErr = errors.New("segment has no MUXL catalog")
-		} else {
-			if init.Catalog.Video != nil {
-				for name, config := range init.Catalog.Video.Renditions {
-					if publishErr = write(ts, broadcast, name, config.TrackID(), true); publishErr != nil {
-						break
-					}
-				}
-			}
-			if publishErr == nil && init.Catalog.Audio != nil {
-				main, selected := media.PlaybackAudioGroups(init.Catalog)
-				if stems != nil {
-					main = stems.main
-				}
-				for name, config := range init.Catalog.Audio.Renditions {
-					target, producer := ts, broadcast
-					if config.AlternateGroup != main {
-						if stems == nil || !slices.ContainsFunc(selected, func(a muxl.MuxlAudioConfig) bool { return a.TrackID() == config.TrackID() }) {
-							continue
-						}
-						child := stems.children[config.AlternateGroup]
-						if child == nil {
-							continue
-						}
-						target, producer = child.tracks, child.producer
-					}
-					if publishErr = write(target, producer, name, config.TrackID(), false); publishErr != nil {
-						break
-					}
+			return errors.New("segment has no MUXL catalog")
+		}
+		if init.Catalog.Video != nil {
+			for name, config := range init.Catalog.Video.Renditions {
+				if err := write(ts, broadcast, name, config.TrackID(), true); err != nil {
+					return err
 				}
 			}
 		}
-		if publishErr != nil {
-			cancel()
+		if init.Catalog.Audio != nil {
+			main, selected := media.PlaybackAudioGroups(init.Catalog)
+			if stems != nil {
+				main = stems.main
+			}
+			for name, config := range init.Catalog.Audio.Renditions {
+				target, producer := ts, broadcast
+				if config.AlternateGroup != main {
+					if stems == nil || !slices.ContainsFunc(selected, func(a muxl.MuxlAudioConfig) bool { return a.TrackID() == config.TrackID() }) {
+						continue
+					}
+					child := stems.children[config.AlternateGroup]
+					if child == nil {
+						continue
+					}
+					target, producer = child.tracks, child.producer
+				}
+				if err := write(target, producer, name, config.TrackID(), false); err != nil {
+					return err
+				}
+			}
 		}
+		return nil
 	}
-	if err := <-done; err != nil && publishErr == nil {
-		publishErr = err
+	if len(cached) > 0 {
+		for _, event := range cached {
+			if publishErr = handleEvent(event); publishErr != nil {
+				break
+			}
+		}
+	} else {
+		unwrapCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		events := make(chan *muxl.MuxlEvent, 16)
+		done := make(chan error, 1)
+		go func() {
+			err := muxl.RunMuxlUnwrapEvents(unwrapCtx, bytes.NewReader(seg), events)
+			close(events)
+			done <- err
+		}()
+		for event := range events {
+			if publishErr != nil {
+				continue
+			}
+			if publishErr = handleEvent(event); publishErr != nil {
+				cancel()
+			}
+		}
+		if err := <-done; err != nil && publishErr == nil {
+			publishErr = err
+		}
 	}
 	if publishErr != nil {
 		return publishErr
