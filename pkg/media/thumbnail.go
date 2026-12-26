@@ -164,6 +164,32 @@ func thumbnailFromMP4(ctx context.Context, flat []byte, w io.Writer, format stri
 	}
 }
 
+// ThumbnailFromEvents generates a thumbnail directly from already-unwrapped
+// canonical MUXL events, avoiding re-canonicalizing and unwrapping the segment.
+func ThumbnailFromEvents(ctx context.Context, events []*muxl.MuxlEvent, w io.Writer, format string) error {
+	cat := catalogFromEvents(events)
+	video, ok := primaryVideoTrack(cat, 0, "")
+	if !ok {
+		return fmt.Errorf("thumbnail source has no video")
+	}
+	id := strconv.FormatUint(uint64(video.TrackID()), 10)
+	segment := concatTrackAcrossSegments(events, id)
+	var init []byte
+	for _, ev := range events {
+		if len(ev.TrackInits[id]) != 0 {
+			init = ev.TrackInits[id]
+		}
+	}
+	if len(init) > 0 && len(segment) > 0 {
+		return ThumbnailFromSegment(ctx, init, segment, w, format)
+	}
+	var presentation bytes.Buffer
+	if err := muxl.RunMuxlWrap(ctx, bytes.NewReader(segment), "fmp4", &presentation); err != nil {
+		return err
+	}
+	return thumbnailFromMP4(ctx, presentation.Bytes(), w, format)
+}
+
 func Thumbnail(ctx context.Context, r io.Reader, w io.Writer, format string) error {
 	data, err := io.ReadAll(r)
 	if err != nil {
@@ -177,14 +203,5 @@ func Thumbnail(ctx context.Context, r io.Reader, w io.Writer, format string) err
 	if err != nil {
 		return err
 	}
-	cat := catalogFromEvents(events)
-	video, ok := primaryVideoTrack(cat, 0, "")
-	if !ok {
-		return fmt.Errorf("thumbnail source has no video")
-	}
-	var presentation bytes.Buffer
-	if err := muxl.RunMuxlWrap(ctx, bytes.NewReader(concatTrackAcrossSegments(events, strconv.FormatUint(uint64(video.TrackID()), 10))), "fmp4", &presentation); err != nil {
-		return err
-	}
-	return thumbnailFromMP4(ctx, presentation.Bytes(), w, format)
+	return ThumbnailFromEvents(ctx, events, w, format)
 }

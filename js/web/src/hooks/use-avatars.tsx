@@ -1,5 +1,5 @@
 // Cache and batch-fetch profile data for a list of DIDs.
-import { AppBskyActorDefs } from "@atproto/api";
+import type { AppBskyActorDefs } from "@atproto/api";
 import { useEffect } from "react";
 import { useStore } from "../lib/store";
 import { useCachedProfiles } from "../lib/store/hooks";

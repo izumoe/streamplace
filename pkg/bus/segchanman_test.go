@@ -20,7 +20,7 @@ func TestPublishSegmentKeepsOrder(t *testing.T) {
 	}
 	sub := b.SubscribeSegmentBuf(ctx, "u", "source", 2)
 	defer b.UnsubscribeSegment(ctx, "u", "source", sub)
-	const n = 500
+	n := chanSize - 2
 	for i := 0; i < n; i++ {
 		b.PublishSegment(ctx, "u", "source", &Seg{Filepath: fmt.Sprint(i)})
 	}
