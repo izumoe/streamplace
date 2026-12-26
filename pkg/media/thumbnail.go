@@ -172,8 +172,19 @@ func ThumbnailFromEvents(ctx context.Context, events []*muxl.MuxlEvent, w io.Wri
 	if !ok {
 		return fmt.Errorf("thumbnail source has no video")
 	}
+	id := strconv.FormatUint(uint64(video.TrackID()), 10)
+	segment := concatTrackAcrossSegments(events, id)
+	var init []byte
+	for _, ev := range events {
+		if len(ev.TrackInits[id]) != 0 {
+			init = ev.TrackInits[id]
+		}
+	}
+	if len(init) > 0 && len(segment) > 0 {
+		return ThumbnailFromSegment(ctx, init, segment, w, format)
+	}
 	var presentation bytes.Buffer
-	if err := muxl.RunMuxlWrap(ctx, bytes.NewReader(concatTrackAcrossSegments(events, strconv.FormatUint(uint64(video.TrackID()), 10))), "fmp4", &presentation); err != nil {
+	if err := muxl.RunMuxlWrap(ctx, bytes.NewReader(segment), "fmp4", &presentation); err != nil {
 		return err
 	}
 	return thumbnailFromMP4(ctx, presentation.Bytes(), w, format)
