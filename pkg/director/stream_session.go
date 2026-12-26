@@ -528,6 +528,9 @@ func (ss *StreamSession) Thumbnail(ctx context.Context, repoDID string, not *med
 	}
 
 	return ss.cli.ThumbnailWrite(repoDID, published, func(w io.Writer) error {
+		if len(not.MuxlEvents) > 0 {
+			return media.ThumbnailFromEvents(ctx, not.MuxlEvents, w, "jpeg")
+		}
 		return media.Thumbnail(ctx, bytes.NewReader(not.Data), w, "jpeg")
 	})
 }
