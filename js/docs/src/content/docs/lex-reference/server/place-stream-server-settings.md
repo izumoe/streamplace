@@ -19,11 +19,12 @@ Record containing user settings for a particular Streamplace node
 
 **Record Properties:**
 
-| Name                  | Type      | Req'd | Description                                                                                      | Constraints |
-| --------------------- | --------- | ----- | ------------------------------------------------------------------------------------------------ | ----------- |
-| `debugRecording`      | `boolean` | ❌    | Whether this node may archive your livestream for improving the service                          |             |
-| `livestreamRecording` | `boolean` | ❌    | Whether this node should record your livestreams into VODs that you can publish                  |             |
-| `autoPublishVods`     | `boolean` | ❌    | Whether this node should publish the VOD of each of your recorded livestreams as soon as it ends |             |
+| Name                  | Type      | Req'd | Description                                                                                                                                                     | Constraints                                               |
+| --------------------- | --------- | ----- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| `debugRecording`      | `boolean` | ❌    | Whether this node may archive your livestream for improving the service                                                                                         |                                                           |
+| `livestreamRecording` | `boolean` | ❌    | Whether this node should record your livestreams into VODs that you can publish                                                                                 |                                                           |
+| `autoPublishVods`     | `boolean` | ❌    | Whether this node should publish the VOD of each of your recorded livestreams as soon as it ends                                                                |                                                           |
+| `clipPolicy`          | `string`  | ❌    | Who may clip your livestreams on this node: 'off' (only you), 'following' (your followers), 'streamerFollows' (people you follow), or 'on' (everyone, default). | Known Values: `off`, `following`, `streamerFollows`, `on` |
 
 ---
 
@@ -53,6 +54,11 @@ Record containing user settings for a particular Streamplace node
           "autoPublishVods": {
             "type": "boolean",
             "description": "Whether this node should publish the VOD of each of your recorded livestreams as soon as it ends"
+          },
+          "clipPolicy": {
+            "type": "string",
+            "knownValues": ["off", "following", "streamerFollows", "on"],
+            "description": "Who may clip your livestreams on this node: 'off' (only you), 'following' (your followers), 'streamerFollows' (people you follow), or 'on' (everyone, default)."
           }
         }
       }

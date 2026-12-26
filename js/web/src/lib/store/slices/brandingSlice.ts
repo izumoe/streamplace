@@ -27,6 +27,7 @@ export interface BrandingSlice {
   broadcasterDID: string | null;
   serverDID: string | null;
   gamesEnabled: boolean;
+  clipsEnabled: boolean;
   branding: Record<string, BrandingAsset> | null;
   brandingLoading: boolean;
   brandingError: string | null;
@@ -44,6 +45,7 @@ export const createBrandingSlice: StateCreator<
   broadcasterDID: null,
   serverDID: null,
   gamesEnabled: false,
+  clipsEnabled: true,
   branding: null,
   brandingLoading: false,
   brandingError: null,
@@ -81,7 +83,10 @@ export const createBrandingSlice: StateCreator<
       const result = await agent.client.call(place.stream.config.getEnv);
       if (get().url !== url || (get().pdsAgent ?? get().anonPDSAgent) !== agent)
         return;
-      set({ gamesEnabled: result.gamesEnabled ?? false });
+      set({
+        gamesEnabled: result.gamesEnabled ?? false,
+        clipsEnabled: result.clipsEnabled ?? true,
+      });
     } catch (err) {
       console.error("Failed to fetch env config:", err);
     }

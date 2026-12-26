@@ -584,6 +584,14 @@ func (atsync *ATProtoSynchronizer) handleIndexedOps(ctx context.Context, evt *in
 				if err := atsync.Model.DeleteServerSettings(ctx, rkey.String(), evt.Repo); err != nil {
 					log.Error(ctx, "failed to delete server settings", "err", err)
 					complete = false
+				} else if atsync.CLI != nil && rkey.String() == atsync.CLI.BroadcasterHost && atsync.Bus != nil {
+					if ls, err := atsync.Model.GetLatestLivestreamForRepo(evt.Repo); err == nil && ls != nil {
+						if lsv, err := ls.ToLivestreamView(); err == nil {
+							lsv.ClipPolicy = nil
+							atsync.DecorateAuthorProfile(ctx, &lsv.Author)
+							go atsync.Bus.Publish(evt.Repo, lsv)
+						}
+					}
 				}
 			}
 

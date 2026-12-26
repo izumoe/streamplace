@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"sort"
 	"time"
 
@@ -32,6 +33,7 @@ type clipPart struct {
 	startMs   int64
 	data      []byte
 	key       string
+	filePath  string
 	off, size int64
 }
 
@@ -58,6 +60,12 @@ type SegmentBuffer interface {
 // takes whatever this node has of an open recording rather than refusing a
 // range it can't vouch for.
 func FindClip(ctx context.Context, state *statedb.StatefulDB, store blob.Store, buf SegmentBuffer, did string, from, to time.Time, moderation bool) (*Clip, error) {
+	return FindClipWithCache(ctx, state, store, buf, nil, did, from, to, moderation)
+}
+
+// FindClipWithCache behaves like FindClip, and also checks cache for segments
+// previously snapshotted to disk after they age out of buf.
+func FindClipWithCache(ctx context.Context, state *statedb.StatefulDB, store blob.Store, buf SegmentBuffer, cache *ClipCache, did string, from, to time.Time, moderation bool) (*Clip, error) {
 	fromMs, toMs := from.UnixMilli(), to.UnixMilli()
 	buffered := buf.BufferedSegments(did)
 	c := &Clip{store: store}
@@ -94,6 +102,10 @@ func FindClip(ctx context.Context, state *statedb.StatefulDB, store blob.Store, 
 			continue
 		}
 		c.parts = append(c.parts, clipPart{startMs: ms, data: seg.Data, size: int64(len(seg.Data))})
+		recorded[ms] = true
+	}
+	if cache != nil && !moderation {
+		c.parts = append(c.parts, cache.parts(did, fromMs, toMs, recorded)...)
 	}
 	sort.SliceStable(c.parts, func(i, j int) bool { return c.parts[i].startMs < c.parts[j].startMs })
 	if len(c.parts) == 0 {
@@ -179,7 +191,22 @@ func (c *Clip) open(ctx context.Context) (io.Reader, func(), error) {
 	readers := make([]io.Reader, 0, len(c.parts))
 	var closers []io.Closer
 	opened := map[string]blob.Reader{}
+	openedFiles := map[string]*os.File{}
 	for _, p := range c.parts {
+		if p.filePath != "" {
+			f, ok := openedFiles[p.filePath]
+			if !ok {
+				var err error
+				if f, err = os.Open(p.filePath); err != nil {
+					closeAll(closers)
+					return nil, nil, fmt.Errorf("open cached clip %s: %w", p.filePath, err)
+				}
+				openedFiles[p.filePath] = f
+				closers = append(closers, f)
+			}
+			readers = append(readers, io.NewSectionReader(f, p.off, p.size))
+			continue
+		}
 		if p.key == "" {
 			readers = append(readers, bytes.NewReader(p.data))
 			continue

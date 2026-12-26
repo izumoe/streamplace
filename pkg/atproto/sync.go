@@ -446,6 +446,14 @@ func (atsync *ATProtoSynchronizer) handleCreateUpdate(ctx context.Context, userD
 		err = atsync.Model.UpdateServerSettings(ctx, settings)
 		if err != nil {
 			log.Error(ctx, "failed to create server settings", "err", err)
+		} else if atsync.CLI != nil && rkey.String() == atsync.CLI.BroadcasterHost && atsync.Bus != nil {
+			if ls, err := atsync.Model.GetLatestLivestreamForRepo(userDID); err == nil && ls != nil {
+				if lsv, err := ls.ToLivestreamView(); err == nil {
+					lsv.ClipPolicy = rec.ClipPolicy
+					atsync.DecorateAuthorProfile(ctx, &lsv.Author)
+					go atsync.Bus.Publish(userDID, lsv)
+				}
+			}
 		}
 
 	case *appbsky.FeedPost:
@@ -610,6 +618,13 @@ func (atsync *ATProtoSynchronizer) handleCreateUpdate(ctx context.Context, userD
 		lsv, err := lsHydrated.ToLivestreamView()
 		if err != nil {
 			return fmt.Errorf("failed to convert livestream to bsky post view: %w", err)
+		}
+		if atsync.CLI != nil {
+			if settings, err := atsync.Model.GetServerSettings(ctx, atsync.CLI.BroadcasterHost, userDID); err == nil && settings != nil {
+				if settingsRec, err := settings.ToStreamplaceServerSettings(); err == nil {
+					lsv.ClipPolicy = settingsRec.ClipPolicy
+				}
+			}
 		}
 		atsync.DecorateAuthorProfile(ctx, &lsv.Author)
 		go atsync.Bus.Publish(userDID, lsv)

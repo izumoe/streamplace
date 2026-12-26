@@ -14,6 +14,8 @@ import (
 
 type ConfigGetEnv_Output struct {
 	LexiconTypeID string `json:"$type,omitempty"`
+	// clipsEnabled: Whether livestream clipping is enabled on this node
+	ClipsEnabled *bool `json:"clipsEnabled,omitempty"`
 	// gamesEnabled: Whether the games API is configured and available
 	GamesEnabled *bool `json:"gamesEnabled,omitempty"`
 	// playbackWorkerUrl: URL of the Cloudflare playback router worker

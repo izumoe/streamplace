@@ -175,9 +175,11 @@ type Livestream_LivestreamView struct {
 	LexiconTypeID string                             `json:"$type,omitempty"`
 	Author        appbsky.ActorDefs_ProfileViewBasic `json:"author"`
 	Cid           string                             `json:"cid"`
-	IndexedAt     string                             `json:"indexedAt"`
-	Record        *glex.LexiconTypeDecoder           `json:"record"`
-	Uri           string                             `json:"uri"`
+	// clipPolicy: Streamer's clip policy on this node, if configured.
+	ClipPolicy *string                  `json:"clipPolicy,omitempty"`
+	IndexedAt  string                   `json:"indexedAt"`
+	Record     *glex.LexiconTypeDecoder `json:"record"`
+	Uri        string                   `json:"uri"`
 	// viewerCount: The number of viewers watching this livestream. Use when you can't reasonably use #viewerCount directly.
 	ViewerCount *Livestream_ViewerCount `json:"viewerCount,omitempty"`
 }

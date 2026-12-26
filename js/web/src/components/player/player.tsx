@@ -79,6 +79,11 @@ export type PlayerProps = {
   /** Authenticated PDS agent for pre-live owner playback sessions. */
   pdsAgent?: StreamplaceAgent | null;
   audioStems?: AudioStem[];
+  clip?: {
+    allowed: boolean;
+    tooltip: string;
+    onClip: () => void;
+  };
 };
 
 /** One quality option shown in the player's settings menu. */
@@ -211,6 +216,7 @@ export function Player({
   isStreamer,
   pdsAgent,
   audioStems,
+  clip,
 }: PlayerProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -700,6 +706,7 @@ export function Player({
           onShowStatsChange={setShowStats}
           showDanmu={showDanmu}
           onShowDanmuChange={(v) => onShowDanmuChange?.(v)}
+          clip={clip}
         />
       )}
 

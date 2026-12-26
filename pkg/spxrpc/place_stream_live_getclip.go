@@ -24,9 +24,54 @@ func (s *Server) handlePlaceStreamLiveGetClip(ctx context.Context, end string, s
 // segments starting in [start, end], as a flat MP4. Any signed-in caller may
 // clip — an OAuth session, or a service-auth token bound to this method, which
 // is how a third-party app holding the rpc scope calls it through its PDS.
+func (s *Server) broadcasterHost() string {
+	if s.cli == nil {
+		return ""
+	}
+	return s.cli.BroadcasterHost
+}
+
+func (s *Server) canClip(ctx context.Context, callerDID, streamerDID string) (bool, error) {
+	if s.cli != nil && s.cli.DisableClips {
+		return false, nil
+	}
+	if callerDID == streamerDID {
+		return true, nil
+	}
+	settings, err := s.model.GetServerSettings(ctx, s.broadcasterHost(), streamerDID)
+	if err != nil {
+		return false, err
+	}
+	policy := "on"
+	if settings != nil {
+		rec, err := settings.ToStreamplaceServerSettings()
+		if err != nil {
+			return false, err
+		}
+		if rec.ClipPolicy != nil && *rec.ClipPolicy != "" {
+			policy = *rec.ClipPolicy
+		}
+	}
+	switch policy {
+	case "on":
+		return true, nil
+	case "off":
+		return false, nil
+	case "following":
+		follow, err := s.model.GetUserFollowingUser(ctx, callerDID, streamerDID)
+		return follow != nil, err
+	case "streamerFollows":
+		follow, err := s.model.GetUserFollowingUser(ctx, streamerDID, callerDID)
+		return follow != nil, err
+	default:
+		return false, nil
+	}
+}
+
 func (s *Server) HandleGetClip(c echo.Context) error {
 	ctx := c.Request().Context()
-	if GetCaller(ctx) == nil {
+	caller := GetCaller(ctx)
+	if caller == nil {
 		return echo.NewHTTPError(http.StatusUnauthorized, "AuthenticationRequired")
 	}
 	start, err := time.Parse(time.RFC3339, c.QueryParam("start"))
@@ -49,8 +94,15 @@ func (s *Server) HandleGetClip(c echo.Context) error {
 	} else if banned {
 		return echo.NewHTTPError(http.StatusForbidden, "StreamUnavailable")
 	}
+	allowed, err := s.canClip(ctx, caller.DID, did)
+	if err != nil {
+		return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
+	}
+	if !allowed {
+		return echo.NewHTTPError(http.StatusForbidden, "ClipNotAllowed")
+	}
 
-	clip, err := vod.FindClip(ctx, s.statefulDB, s.playbackStore, s.mm, did, start, end, false)
+	clip, err := vod.FindClipWithCache(ctx, s.statefulDB, s.playbackStore, s.mm, s.clipCache, did, start, end, false)
 	switch {
 	case errors.Is(err, vod.ErrClipNotFound):
 		return echo.NewHTTPError(http.StatusNotFound, "ClipNotFound")
@@ -58,6 +110,11 @@ func (s *Server) HandleGetClip(c echo.Context) error {
 		return echo.NewHTTPError(http.StatusServiceUnavailable, "ClipUnavailable")
 	case err != nil:
 		return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
+	}
+	if s.clipCache != nil {
+		if err := s.clipCache.Save(ctx, did, clip); err != nil {
+			log.Warn(ctx, "getClip: failed to cache clip to disk", "streamer", did, "error", err)
+		}
 	}
 	header, err := clip.Header(ctx)
 	if err != nil {

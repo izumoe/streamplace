@@ -1,10 +1,18 @@
 import type { LivestreamStore } from "@streamplace/core";
-import { useCallback, useMemo, useState, type ReactNode } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 import { Player } from "../../components/player/player";
 import { useFullscreen } from "../../contexts/fullscreen-context";
+import { useClipPermission } from "../../hooks/use-clip-permission";
 import type { Liveness } from "../../hooks/use-liveness-state";
 import { captureError } from "../../lib/log";
 import { useStore as useAppStore } from "../../lib/store";
@@ -13,6 +21,8 @@ import { audioStems, type AudioStem } from "../player/audio-stems";
 import { DanmuOverlay } from "./danmu-overlay";
 import { PlayerOffline } from "./player-offline";
 import { UserOffline } from "./user-offline";
+
+const ClipDialog = lazy(() => import("../player/clip-dialog"));
 
 const DANMU_KEY = "danmu-enabled";
 
@@ -85,11 +95,13 @@ export function VideoSection({
   const targetDid = state.livestream?.author.did ?? state.profile?.did ?? did;
   // Stream URLs can use a handle, so compare against the resolved author DID.
   const isStreamer = !!viewerDid && viewerDid === targetDid;
+  const clipPolicy = state.livestream?.clipPolicy;
 
   return (
     <VideoSectionInner
       user={user}
       did={targetDid}
+      clipPolicy={clipPolicy}
       audioStems={audioStems(state.segment?.audio ?? [])}
       liveness={liveness}
       segment={state.segment?.video?.at(0) ?? null}
@@ -118,6 +130,7 @@ export function VideoSection({
 export function VideoSectionInner({
   user,
   did,
+  clipPolicy,
   audioStems,
   liveness,
   segment,
@@ -140,6 +153,7 @@ export function VideoSectionInner({
 }: {
   user: string;
   did?: string;
+  clipPolicy?: string;
   audioStems?: AudioStem[];
   liveness: Liveness;
   segment: Segment;
@@ -163,6 +177,31 @@ export function VideoSectionInner({
 }) {
   const { t } = useTranslation("common");
   const { theatre } = useFullscreen();
+  const openLoginModal = useAppStore((s) => s.openLoginModal);
+  const [clipOpen, setClipOpen] = useState(false);
+  const clipPermission = useClipPermission({
+    streamerDid: did,
+    clipPolicy,
+    isStreamer,
+  });
+  const clipProp =
+    mode === "live"
+      ? {
+          allowed: clipPermission.allowed,
+          tooltip: clipPermission.reasonKey
+            ? t(clipPermission.reasonKey)
+            : clipPermission.needsLogin
+              ? t("clip-login-required")
+              : t("clip-button"),
+          onClip: () => {
+            if (clipPermission.needsLogin) {
+              openLoginModal();
+              return;
+            }
+            setClipOpen(true);
+          },
+        }
+      : undefined;
   const neverLive = liveness === "never-live";
   const offline = liveness === "offline";
   // Show the live player when neither never-live nor offline, including during initial loading state
@@ -217,6 +256,7 @@ export function VideoSectionInner({
                 startTime={startTime}
                 showDanmu={showDanmu}
                 onShowDanmuChange={onShowDanmuChange}
+                clip={clipProp}
                 onError={(message) => captureError(message, { user, mode })}
                 overlay={
                   <>
@@ -271,6 +311,17 @@ export function VideoSectionInner({
               </div>
             ))}
       </div>
+      {clipOpen && (
+        <Suspense fallback={null}>
+          <ClipDialog
+            open={clipOpen}
+            onOpenChange={setClipOpen}
+            streamer={did ?? user}
+            handle={user}
+            agent={pdsAgent ?? null}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

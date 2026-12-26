@@ -192,6 +192,7 @@ type CLI struct {
 	LiveBunnyTokenAuthKey       string
 	LiveCDNTokenTTL             time.Duration
 	DisableSyndication          bool
+	DisableClips                bool
 	MuxlInitialMemoryMB         int
 	MuxlMaxMemoryMB             int
 	GamesAPIURL                 string
@@ -1216,6 +1217,13 @@ func (cli *CLI) NewCommand(name string) *urfavecli.Command {
 				Value:       false,
 				Destination: &cli.DisableSyndication,
 				Sources:     urfavecli.EnvVars("SP_DISABLE_SYNDICATION"),
+			},
+			&urfavecli.BoolFlag{
+				Name:        "disable-clips",
+				Usage:       "disable livestream clipping on this node",
+				Value:       false,
+				Destination: &cli.DisableClips,
+				Sources:     urfavecli.EnvVars("SP_DISABLE_CLIPS"),
 			},
 			&urfavecli.BoolFlag{
 				Name:        "player-telemetry",

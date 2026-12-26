@@ -59,14 +59,15 @@ Record announcing a livestream is happening
 
 **Properties:**
 
-| Name          | Type                                                                                                                                             | Req'd | Description                                                                                              | Constraints        |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ----- | -------------------------------------------------------------------------------------------------------- | ------------------ |
-| `uri`         | `string`                                                                                                                                         | ✅    |                                                                                                          | Format: `at-uri`   |
-| `cid`         | `string`                                                                                                                                         | ✅    |                                                                                                          | Format: `cid`      |
-| `author`      | [`app.bsky.actor.defs#profileViewBasic`](https://github.com/bluesky-social/atproto/tree/main/lexicons/app/bsky/actor/defs.json#profileViewBasic) | ✅    |                                                                                                          |                    |
-| `record`      | `unknown`                                                                                                                                        | ✅    |                                                                                                          |                    |
-| `indexedAt`   | `string`                                                                                                                                         | ✅    |                                                                                                          | Format: `datetime` |
-| `viewerCount` | [`#viewerCount`](#viewercount)                                                                                                                   | ❌    | The number of viewers watching this livestream. Use when you can't reasonably use #viewerCount directly. |                    |
+| Name          | Type                                                                                                                                             | Req'd | Description                                                                                              | Constraints                                               |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ----- | -------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| `uri`         | `string`                                                                                                                                         | ✅    |                                                                                                          | Format: `at-uri`                                          |
+| `cid`         | `string`                                                                                                                                         | ✅    |                                                                                                          | Format: `cid`                                             |
+| `author`      | [`app.bsky.actor.defs#profileViewBasic`](https://github.com/bluesky-social/atproto/tree/main/lexicons/app/bsky/actor/defs.json#profileViewBasic) | ✅    |                                                                                                          |                                                           |
+| `record`      | `unknown`                                                                                                                                        | ✅    |                                                                                                          |                                                           |
+| `indexedAt`   | `string`                                                                                                                                         | ✅    |                                                                                                          | Format: `datetime`                                        |
+| `viewerCount` | [`#viewerCount`](#viewercount)                                                                                                                   | ❌    | The number of viewers watching this livestream. Use when you can't reasonably use #viewerCount directly. |                                                           |
+| `clipPolicy`  | `string`                                                                                                                                         | ❌    | Streamer's clip policy on this node, if configured.                                                      | Known Values: `off`, `following`, `streamerFollows`, `on` |
 
 ---
 
@@ -258,6 +259,11 @@ Record announcing a livestream is happening
           "type": "ref",
           "description": "The number of viewers watching this livestream. Use when you can't reasonably use #viewerCount directly.",
           "ref": "#viewerCount"
+        },
+        "clipPolicy": {
+          "type": "string",
+          "knownValues": ["off", "following", "streamerFollows", "on"],
+          "description": "Streamer's clip policy on this node, if configured."
         }
       }
     },

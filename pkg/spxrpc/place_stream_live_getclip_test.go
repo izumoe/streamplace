@@ -17,10 +17,13 @@ import (
 	"github.com/labstack/echo/v4"
 	"github.com/stretchr/testify/require"
 
+	"stream.place/streamplace/pkg/appbsky"
 	"stream.place/streamplace/pkg/blob"
 	"stream.place/streamplace/pkg/config"
 	"stream.place/streamplace/pkg/media"
+	"stream.place/streamplace/pkg/model"
 	"stream.place/streamplace/pkg/muxl"
+	"stream.place/streamplace/pkg/placestream"
 	"stream.place/streamplace/pkg/s3"
 	"stream.place/streamplace/pkg/statedb"
 )
@@ -123,5 +126,84 @@ func TestHandleGetClip(t *testing.T) {
 		require.Equal(t, strconv.Itoa(len(got)), rec.Header().Get("Content-Length"))
 		require.GreaterOrEqual(t, len(got), 8)
 		require.Equal(t, "ftyp", string(got[4:8]))
+	})
+
+	t.Run("clip policy enforcement", func(t *testing.T) {
+		const (
+			host            = "node.example"
+			follower        = "did:plc:clipfollower"
+			streamerFollows = "did:plc:clipfollowedbystreamer"
+			rando           = "did:plc:cliprando"
+		)
+		s.cli = &config.CLI{BroadcasterHost: host}
+		require.NoError(t, m.CreateFollow(ctx, follower, "r1", appbsky.GraphFollow{
+			Subject:   streamer,
+			CreatedAt: t0.Format(time.RFC3339),
+		}))
+		require.NoError(t, m.CreateFollow(ctx, streamer, "r2", appbsky.GraphFollow{
+			Subject:   streamerFollows,
+			CreatedAt: t0.Format(time.RFC3339),
+		}))
+
+		setPolicy := func(policy string) {
+			t.Helper()
+			if policy == "" {
+				require.NoError(t, m.DeleteServerSettings(ctx, host, streamer))
+				return
+			}
+			rec := &placestream.ServerSettings{ClipPolicy: &policy}
+			var buf bytes.Buffer
+			require.NoError(t, rec.MarshalCBOR(&buf))
+			raw := buf.Bytes()
+			require.NoError(t, m.UpdateServerSettings(ctx, &model.ServerSettings{
+				Server:  host,
+				RepoDID: streamer,
+				Record:  &raw,
+			}))
+		}
+
+		cases := []struct {
+			name     string
+			disable  bool
+			policy   string
+			caller   string
+			wantCode int
+		}{
+			{"node disabled blocks streamer", true, "on", streamer, http.StatusForbidden},
+			{"node disabled blocks rando", true, "on", rando, http.StatusForbidden},
+			{"unset defaults on for rando", false, "", rando, http.StatusOK},
+			{"on allows rando", false, "on", rando, http.StatusOK},
+			{"off allows streamer", false, "off", streamer, http.StatusOK},
+			{"off blocks follower", false, "off", follower, http.StatusForbidden},
+			{"off blocks rando", false, "off", rando, http.StatusForbidden},
+			{"following allows streamer", false, "following", streamer, http.StatusOK},
+			{"following allows follower", false, "following", follower, http.StatusOK},
+			{"following blocks streamerFollows", false, "following", streamerFollows, http.StatusForbidden},
+			{"following blocks rando", false, "following", rando, http.StatusForbidden},
+			{"streamerFollows allows streamer", false, "streamerFollows", streamer, http.StatusOK},
+			{"streamerFollows allows followed user", false, "streamerFollows", streamerFollows, http.StatusOK},
+			{"streamerFollows blocks follower", false, "streamerFollows", follower, http.StatusForbidden},
+			{"streamerFollows blocks rando", false, "streamerFollows", rando, http.StatusForbidden},
+			{"unknown policy fails closed", false, "bogus", rando, http.StatusForbidden},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				s.cli.DisableClips = tc.disable
+				setPolicy(tc.policy)
+				req := httptest.NewRequest(http.MethodGet, target, nil).WithContext(
+					context.WithValue(ctx, pdsAuthContextKey, tc.caller),
+				)
+				rec := httptest.NewRecorder()
+				err := s.HandleGetClip(e.NewContext(req, rec))
+				if tc.wantCode == http.StatusOK {
+					require.NoError(t, err)
+					require.Equal(t, http.StatusOK, rec.Code)
+					return
+				}
+				he := requireHTTPError(t, err)
+				require.Equal(t, tc.wantCode, he.Code)
+				require.Equal(t, "ClipNotAllowed", he.Message)
+			})
+		}
 	})
 }
