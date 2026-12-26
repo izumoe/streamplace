@@ -1,4 +1,3 @@
-import { place, StreamplaceAgent } from "streamplace";
 // Streamplace server URL, mute flag, chat-warning state.
 //
 // Live-users polling now lives in hooks/use-live-users.ts (React Query).
@@ -95,9 +94,15 @@ export const createStreamplaceSlice: StateCreator<
     storage.setItem(URL_KEY, url).catch((err) => {
       console.error("setURL error", err);
     });
-    set({
-      url,
-      anonPDSAgent: url ? new StreamplaceAgent(url) : null,
+    if (!url) {
+      set({ url, anonPDSAgent: null });
+      return;
+    }
+    set({ url });
+    void import("streamplace").then(({ StreamplaceAgent }) => {
+      if (get().url === url) {
+        set({ anonPDSAgent: new StreamplaceAgent(url) });
+      }
     });
   },
   userMute: (muted: boolean) => {
@@ -124,6 +129,7 @@ export const createStreamplaceSlice: StateCreator<
     if (!agent) {
       throw new Error("no pdsAgent");
     }
+    const { place } = await import("streamplace");
     const result = await agent.client.call(
       place.stream.live.getRecommendations,
       {

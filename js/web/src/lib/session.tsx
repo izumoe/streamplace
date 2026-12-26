@@ -15,7 +15,7 @@ import {
   useMemo,
   type ReactNode,
 } from "react";
-import { StreamplaceAgent } from "streamplace";
+import type { StreamplaceAgent } from "streamplace";
 import { useStore } from "./store";
 
 type SessionState =

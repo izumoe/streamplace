@@ -72,7 +72,7 @@ const linkClass = cn(
   "lg:border-b-0 lg:[&.active]:border-0",
 );
 
-export function StreamSettingsPage() {
+function StreamSettingsPage() {
   const { t } = useTranslation("common");
 
   return (

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"mime"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -417,6 +419,9 @@ func (a *StreamplaceAPI) notFoundLinkingHandler(ctx context.Context, linker *lin
 		}
 		_, err := fsys.Open(f)
 		if err == nil {
+			if a.servePrecompressed(w, req, files, f) {
+				return
+			}
 			fileHandler.ServeHTTP(w, req)
 			return
 		}
@@ -593,6 +598,80 @@ func staticCacheControl(urlPath string) string {
 	default:
 		return ""
 	}
+}
+
+func acceptsEncoding(header, target string) bool {
+	for _, part := range strings.Split(header, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		name, params, hasParams := strings.Cut(part, ";")
+		if !strings.EqualFold(strings.TrimSpace(name), target) {
+			continue
+		}
+		if hasParams {
+			for _, param := range strings.Split(params, ";") {
+				k, v, ok := strings.Cut(strings.TrimSpace(param), "=")
+				if ok && strings.EqualFold(strings.TrimSpace(k), "q") {
+					q, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
+					if err != nil || q <= 0 {
+						return false
+					}
+				}
+			}
+		}
+		return true
+	}
+	return false
+}
+
+func (a *StreamplaceAPI) servePrecompressed(w http.ResponseWriter, req *http.Request, files fs.FS, name string) bool {
+	if req.Method != http.MethodGet && req.Method != http.MethodHead {
+		return false
+	}
+	if req.Header.Get("Range") != "" || name == "" {
+		return false
+	}
+	accept := req.Header.Get("Accept-Encoding")
+	varySet := false
+	for _, candidate := range []struct {
+		encoding string
+		ext      string
+	}{
+		{"br", ".br"},
+		{"gzip", ".gz"},
+	} {
+		info, err := fs.Stat(files, name+candidate.ext)
+		if err != nil || info.IsDir() {
+			continue
+		}
+		if !varySet {
+			w.Header().Add("Vary", "Accept-Encoding")
+			varySet = true
+		}
+		if !acceptsEncoding(accept, candidate.encoding) {
+			continue
+		}
+		data, err := fs.ReadFile(files, name+candidate.ext)
+		if err != nil {
+			continue
+		}
+		if ct, ok := a.Mimes[name]; ok {
+			w.Header().Set("Content-Type", ct)
+		} else if ct := mime.TypeByExtension(path.Ext(name)); ct != "" {
+			w.Header().Set("Content-Type", ct)
+		}
+		if w.Header().Get("Cache-Control") == "" {
+			if cc := staticCacheControl(req.URL.Path); cc != "" {
+				w.Header().Set("Cache-Control", cc)
+			}
+		}
+		w.Header().Set("Content-Encoding", candidate.encoding)
+		http.ServeContent(w, req, path.Base(name), info.ModTime(), bytes.NewReader(data))
+		return true
+	}
+	return false
 }
 
 func (a *StreamplaceAPI) FileHandler(ctx context.Context, fs http.Handler) http.HandlerFunc {

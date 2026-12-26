@@ -1,4 +1,3 @@
-import { place } from "streamplace";
 import { StateCreator } from "zustand";
 import { storage } from "../../storage";
 import { AppStore } from "../index";
@@ -56,6 +55,7 @@ export const createBrandingSlice: StateCreator<
       if (!agent) {
         throw new Error("Streamplace agent not available");
       }
+      const { place } = await import("streamplace");
       const result = await agent.client.call(
         place.stream.broadcast.getBroadcaster,
       );
@@ -77,6 +77,7 @@ export const createBrandingSlice: StateCreator<
       if (!agent) {
         throw new Error("Streamplace agent not available");
       }
+      const { place } = await import("streamplace");
       const result = await agent.client.call(place.stream.config.getEnv);
       if (get().url !== url || (get().pdsAgent ?? get().anonPDSAgent) !== agent)
         return;
@@ -126,6 +127,7 @@ export const createBrandingSlice: StateCreator<
       if (!agent) {
         throw new Error("Streamplace agent not available");
       }
+      const { place } = await import("streamplace");
       const res = await agent.client.call(place.stream.branding.getBranding, {
         broadcaster: did as any,
       });

@@ -1,11 +1,7 @@
-import {
-  Agent,
-  AppBskyActorDefs,
-  ComAtprotoRepoListRecords,
-} from "@atproto/api";
+import type { AppBskyActorDefs, ComAtprotoRepoListRecords } from "@atproto/api";
 import type { OAuthSession } from "@atproto/oauth-client-browser";
 import { getBrowserName } from "@streamplace/core";
-import { StreamplaceAgent, place } from "streamplace";
+import type { StreamplaceAgent, place } from "streamplace";
 import { StateCreator } from "zustand";
 import type createOAuthClient from "../../oauth";
 import { storage } from "../../storage";
@@ -13,6 +9,8 @@ import { AppStore } from "../index";
 import { DID_KEY, STORED_KEY_KEY, StreamKey } from "./baseSlice";
 
 const loadCreateOAuthClient = async () => (await import("../../oauth")).default;
+const loadStreamplace = () => import("streamplace");
+const loadAtprotoApi = () => import("@atproto/api");
 
 type NewLivestream = {
   loading: boolean;
@@ -201,6 +199,7 @@ export const createBlueskySlice: StateCreator<
   loadOAuthClient: async (opts?: { force?: boolean }) => {
     try {
       const { url: streamplaceUrl, oauthSession, pdsAgent, loginState } = get();
+      const { StreamplaceAgent } = await loadStreamplace();
       set({
         authStatus: oauthSession && pdsAgent ? "loggedIn" : "start",
         anonPDSAgent: new StreamplaceAgent(streamplaceUrl),
@@ -313,6 +312,7 @@ export const createBlueskySlice: StateCreator<
       // listens on a BroadcastChannel for the popup's initCallback to
       // send back the result. Resolves with the restored OAuthSession.
       const session = await updatedState.client.signInPopup(handle);
+      const { StreamplaceAgent } = await loadStreamplace();
       await storage.setItem(DID_KEY, session.did);
       set({
         client: updatedState.client,
@@ -404,6 +404,7 @@ export const createBlueskySlice: StateCreator<
     const unique = [...new Set(actors)];
     const BATCH_SIZE = 25;
     try {
+      const { Agent } = await loadAtprotoApi();
       const bskyAgent = new Agent("https://public.api.bsky.app");
       for (let i = 0; i < unique.length; i += BATCH_SIZE) {
         const batch = unique.slice(i, i + BATCH_SIZE);
@@ -459,6 +460,7 @@ export const createBlueskySlice: StateCreator<
         if (!ret) {
           return;
         }
+        const { StreamplaceAgent } = await loadStreamplace();
         await storage.setItem(DID_KEY, ret.session.did);
         set({
           client,
@@ -751,6 +753,7 @@ export const createBlueskySlice: StateCreator<
         throw new Error("Failed to get chat profile record");
       }
 
+      const { place } = await loadStreamplace();
       if (place.stream.chat.profile.$isTypeOf(res.data.value)) {
         set({
           chatProfile: {
@@ -856,6 +859,7 @@ export const createBlueskySlice: StateCreator<
       throw new Error("Failed to get server settings record");
     }
 
+    const { place } = await loadStreamplace();
     if (place.stream.server.settings.$isTypeOf(res.data.value)) {
       set({
         serverSettings: res.data.value as place.stream.server.settings.Main,

@@ -1,5 +1,4 @@
 import { useQuery } from "@tanstack/react-query";
-import { place } from "streamplace";
 import {
   useOAuthSession,
   usePDSAgent,
@@ -30,6 +29,7 @@ export function useNodeAccess() {
     queryFn: async () => {
       if (!agent || !nodeMatchesSession)
         throw new Error("Sign in to manage node access.");
+      const { place } = await import("streamplace");
       return agent.client.call(place.stream.access.getStatus, {});
     },
   });

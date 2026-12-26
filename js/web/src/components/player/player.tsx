@@ -18,7 +18,6 @@ import { Button } from "../ui/button";
 import { Loader } from "../ui/loader";
 import type { AudioMix, AudioStem } from "./audio-stems";
 import { ContentWarningOverlay } from "./content-warning-overlay";
-import { HLSPlayer } from "./hls-player";
 import { MoQPlayer } from "./moq-player";
 import { supportsMoqPlayback } from "./moq-source";
 import { usePlaybackSession, withPlaybackSession } from "./playback-session";
@@ -31,6 +30,9 @@ import {
 import { PlayerControls } from "./player-controls";
 import { WebRTCPlayer } from "./webrtc-player";
 
+const HLSPlayer = lazy(() =>
+  import("./hls-player").then((m) => ({ default: m.HLSPlayer })),
+);
 const StatsOverlay = lazy(() => import("./stats-overlay"));
 
 export type PlayerProps = {
@@ -808,20 +810,22 @@ function PlayerBackend({
     );
   }
   return (
-    <HLSPlayer
-      ref={ref}
-      videoRef={videoRef}
-      src={src}
-      active={active}
-      mode={mode}
-      startTime={startTime}
-      lowLatency={lowLatency}
-      onPlaybackElsewhere={onPlaybackElsewhere}
-      onInvalidSession={onInvalidSession}
-      onError={onError}
-      onQualitiesChange={onQualitiesChange}
-      onCurrentQualityChange={onCurrentQualityChange}
-      onStatsChange={onStatsChange}
-    />
+    <Suspense fallback={null}>
+      <HLSPlayer
+        ref={ref}
+        videoRef={videoRef}
+        src={src}
+        active={active}
+        mode={mode}
+        startTime={startTime}
+        lowLatency={lowLatency}
+        onPlaybackElsewhere={onPlaybackElsewhere}
+        onInvalidSession={onInvalidSession}
+        onError={onError}
+        onQualitiesChange={onQualitiesChange}
+        onCurrentQualityChange={onCurrentQualityChange}
+        onStatsChange={onStatsChange}
+      />
+    </Suspense>
   );
 }

@@ -57,7 +57,9 @@ describe("OAuth initialization", () => {
     const store = makeStore();
     const initializing = store.getState().loadOAuthClient({ force: true });
     try {
-      expect(store.getState().anonPDSAgent).toBeInstanceOf(StreamplaceAgent);
+      await vi.waitFor(() => {
+        expect(store.getState().anonPDSAgent).toBeInstanceOf(StreamplaceAgent);
+      });
     } finally {
       finish(vi.mockObject(BrowserOAuthClient.prototype));
       await initializing;
