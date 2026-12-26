@@ -124,6 +124,8 @@ func TestHandleGetClip(t *testing.T) {
 		require.Equal(t, "video/mp4", rec.Header().Get("Content-Type"))
 		got := rec.Body.Bytes()
 		require.Equal(t, strconv.Itoa(len(got)), rec.Header().Get("Content-Length"))
+		require.Equal(t, strconv.FormatInt(t0.UnixMilli(), 10), rec.Header().Get("X-Clip-Start-Ms"))
+		require.Contains(t, rec.Header().Get("Access-Control-Expose-Headers"), "X-Clip-Start-Ms")
 		require.GreaterOrEqual(t, len(got), 8)
 		require.Equal(t, "ftyp", string(got[4:8]))
 	})

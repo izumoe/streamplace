@@ -27,7 +27,7 @@ import {
   shouldShowBufferingIndicator,
   type BufferingMediaEvent,
 } from "./player-buffering";
-import { PlayerControls } from "./player-controls";
+import { PlayerControls, type PlayerClipControl } from "./player-controls";
 import { WebRTCPlayer } from "./webrtc-player";
 
 const HLSPlayer = lazy(() =>
@@ -79,11 +79,7 @@ export type PlayerProps = {
   /** Authenticated PDS agent for pre-live owner playback sessions. */
   pdsAgent?: StreamplaceAgent | null;
   audioStems?: AudioStem[];
-  clip?: {
-    allowed: boolean;
-    tooltip: string;
-    onClip: () => void;
-  };
+  clip?: PlayerClipControl;
 };
 
 /** One quality option shown in the player's settings menu. */

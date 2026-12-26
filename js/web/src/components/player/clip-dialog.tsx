@@ -1,5 +1,4 @@
 import {
-  Clock,
   Download,
   Pause,
   Play,
@@ -8,22 +7,13 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react";
-import {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  type KeyboardEvent as ReactKeyboardEvent,
-  type PointerEvent as ReactPointerEvent,
-} from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { StreamplaceAgent } from "streamplace";
 import {
-  CLIP_MIN_DURATION_SECONDS,
   CLIP_SERVER_TIMER_SECONDS,
   CLIP_WINDOW_SECONDS,
   ClipFetchError,
-  clampTrimRange,
   computeTrimTimestamps,
   fetchClipBlob,
   formatClipFilename,
@@ -31,6 +21,7 @@ import {
   supportsBrowserTrim,
   triggerBlobDownload,
   trimClipInBrowser,
+  type ClipErrorCode,
 } from "../../lib/clip";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
@@ -42,15 +33,15 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import { Loader } from "../ui/loader";
+import { ClipTrimTimeline } from "./clip-trim-timeline";
 
-const PRESETS = [
-  { label: "15s", seconds: 15 },
-  { label: "30s", seconds: 30 },
-  { label: "60s", seconds: 60 },
-  { label: "2m", seconds: 120 },
-] as const;
-
-type DragMode = "start" | "end" | "move" | null;
+const CLIP_ERROR_KEYS: Record<ClipErrorCode, string> = {
+  ClipNotAllowed: "clip-error-not-allowed",
+  ClipNotFound: "clip-error-not-found",
+  ClipUnavailable: "clip-error-unavailable",
+  AuthenticationRequired: "clip-login-required",
+  Unknown: "clip-error-generic",
+};
 
 export default function ClipDialog({
   open,
@@ -69,12 +60,12 @@ export default function ClipDialog({
   const [phase, setPhase] = useState<
     "loading" | "ready" | "trimming" | "error"
   >("loading");
-  const [loadProgress, setLoadProgress] = useState<number | null>(null);
-  const [trimProgress, setTrimProgress] = useState<number | null>(null);
+  const [progress, setProgress] = useState<number | null>(null);
   const [errorKey, setErrorKey] = useState<string>("clip-error-generic");
   const [blob, setBlob] = useState<Blob | null>(null);
   const [objectUrl, setObjectUrl] = useState<string | null>(null);
   const [windowStartMs, setWindowStartMs] = useState(0);
+  const [hasServerStartMs, setHasServerStartMs] = useState(false);
   const [anchorDate, setAnchorDate] = useState<Date>(() => new Date());
   const [durationSec, setDurationSec] = useState(CLIP_WINDOW_SECONDS);
   const [trimStart, setTrimStart] = useState(0);
@@ -82,6 +73,9 @@ export default function ClipDialog({
   const [currentTime, setCurrentTime] = useState(0);
   const [playing, setPlaying] = useState(true);
   const [muted, setMuted] = useState(false);
+  const [serverExpiresAtMs, setServerExpiresAtMs] = useState<number | null>(
+    null,
+  );
   const [serverSecondsLeft, setServerSecondsLeft] = useState(
     CLIP_SERVER_TIMER_SECONDS,
   );
@@ -89,16 +83,8 @@ export default function ClipDialog({
   const [inlineError, setInlineError] = useState<string | null>(null);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const timelineRef = useRef<HTMLDivElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const trimAbortRef = useRef<AbortController | null>(null);
-  const dragRef = useRef<{
-    mode: DragMode;
-    originX: number;
-    originStart: number;
-    originEnd: number;
-  } | null>(null);
-
   const browserTrimSupported = supportsBrowserTrim();
 
   const startCapture = useCallback(() => {
@@ -115,11 +101,12 @@ export default function ClipDialog({
     const start = new Date(anchor.getTime() - CLIP_WINDOW_SECONDS * 1000);
     setAnchorDate(anchor);
     setWindowStartMs(start.getTime());
+    setHasServerStartMs(false);
     setPhase("loading");
-    setLoadProgress(null);
-    setTrimProgress(null);
+    setProgress(null);
     setInlineError(null);
     setServerExpired(false);
+    setServerExpiresAtMs(null);
     setServerSecondsLeft(CLIP_SERVER_TIMER_SECONDS);
     setBlob(null);
     setObjectUrl(null);
@@ -130,34 +117,32 @@ export default function ClipDialog({
       start,
       end: anchor,
       signal: ac.signal,
-      onProgress: ({ fraction }) => setLoadProgress(fraction),
+      onProgress: ({ fraction }) => setProgress(fraction),
     })
-      .then((fetched) => {
+      .then(({ blob: fetched, startMs }) => {
         if (ac.signal.aborted) return;
         const url = URL.createObjectURL(fetched);
         setBlob(fetched);
         setObjectUrl(url);
+        if (startMs !== null) {
+          setWindowStartMs(startMs);
+          setHasServerStartMs(true);
+        }
         setDurationSec(CLIP_WINDOW_SECONDS);
         setTrimStart(0);
         setTrimEnd(CLIP_WINDOW_SECONDS);
         setCurrentTime(0);
+        setServerExpiresAtMs(Date.now() + CLIP_SERVER_TIMER_SECONDS * 1000);
+        setProgress(null);
         setPhase("ready");
       })
       .catch((err) => {
         if (ac.signal.aborted) return;
-        if (err instanceof ClipFetchError) {
-          if (err.code === "ClipNotAllowed")
-            setErrorKey("clip-error-not-allowed");
-          else if (err.code === "ClipNotFound")
-            setErrorKey("clip-error-not-found");
-          else if (err.code === "ClipUnavailable")
-            setErrorKey("clip-error-unavailable");
-          else if (err.code === "AuthenticationRequired")
-            setErrorKey("clip-login-required");
-          else setErrorKey("clip-error-generic");
-        } else {
-          setErrorKey("clip-error-generic");
-        }
+        setErrorKey(
+          err instanceof ClipFetchError
+            ? CLIP_ERROR_KEYS[err.code]
+            : "clip-error-generic",
+        );
         setPhase("error");
       });
   }, [agent, streamer]);
@@ -172,39 +157,37 @@ export default function ClipDialog({
   }, [open, startCapture]);
 
   useEffect(() => {
-    return () => {
-      abortRef.current?.abort();
-      trimAbortRef.current?.abort();
-    };
-  }, []);
-
-  useEffect(() => {
     if (!objectUrl) return;
     return () => URL.revokeObjectURL(objectUrl);
   }, [objectUrl]);
 
   useEffect(() => {
-    if (!open || phase !== "ready" || serverExpired) return;
-    const timer = setInterval(() => {
-      setServerSecondsLeft((prev) => {
-        if (prev <= 1) {
-          setServerExpired(true);
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
+    if (!open || serverExpiresAtMs === null || serverExpired) return;
+    const tick = () => {
+      const remaining = Math.max(
+        0,
+        Math.ceil((serverExpiresAtMs - Date.now()) / 1000),
+      );
+      setServerSecondsLeft(remaining);
+      if (remaining === 0) setServerExpired(true);
+    };
+    tick();
+    const timer = setInterval(tick, 1000);
     return () => clearInterval(timer);
-  }, [open, phase, serverExpired]);
+  }, [open, serverExpiresAtMs, serverExpired]);
 
   const isTrimmed = trimStart > 0.5 || trimEnd < durationSec - 0.5;
   const selectedSpan = Math.max(0, trimEnd - trimStart);
+  const isTrimming = phase === "trimming";
 
   const handleLoadedMetadata = () => {
     const v = videoRef.current;
     if (!v || !Number.isFinite(v.duration) || v.duration <= 0) return;
     const d = v.duration;
     setDurationSec(d);
+    if (!hasServerStartMs) {
+      setWindowStartMs(anchorDate.getTime() - Math.round(d * 1000));
+    }
     setTrimStart(0);
     setTrimEnd(d);
     setCurrentTime(0);
@@ -213,7 +196,7 @@ export default function ClipDialog({
 
   const handleTimeUpdate = () => {
     const v = videoRef.current;
-    if (!v || phase === "trimming") return;
+    if (!v || isTrimming) return;
     if (v.currentTime >= trimEnd) {
       v.currentTime = trimStart;
       setCurrentTime(trimStart);
@@ -223,6 +206,7 @@ export default function ClipDialog({
   };
 
   const togglePlay = () => {
+    if (isTrimming) return;
     const v = videoRef.current;
     if (!v) return;
     if (v.paused) {
@@ -237,104 +221,10 @@ export default function ClipDialog({
     }
   };
 
-  const applyPreset = (seconds: number) => {
-    const [s, e] = clampTrimRange(
-      durationSec - seconds,
-      durationSec,
-      durationSec,
-    );
-    setTrimStart(s);
-    setTrimEnd(e);
-    if (videoRef.current) videoRef.current.currentTime = s;
-    setCurrentTime(s);
-  };
-
-  const onTimelinePointerDown = (
-    e: ReactPointerEvent<HTMLElement>,
-    mode: DragMode,
-  ) => {
-    e.stopPropagation();
-    e.currentTarget.setPointerCapture(e.pointerId);
-    dragRef.current = {
-      mode,
-      originX: e.clientX,
-      originStart: trimStart,
-      originEnd: trimEnd,
-    };
-  };
-
-  const onTimelinePointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
-    const drag = dragRef.current;
-    const track = timelineRef.current;
-    if (!drag || !track || durationSec <= 0) return;
-    const rect = track.getBoundingClientRect();
-    if (rect.width <= 0) return;
-    const deltaSec = ((e.clientX - drag.originX) / rect.width) * durationSec;
-
-    if (drag.mode === "start") {
-      const nextStart = Math.max(
-        0,
-        Math.min(
-          drag.originStart + deltaSec,
-          trimEnd - CLIP_MIN_DURATION_SECONDS,
-        ),
-      );
-      setTrimStart(nextStart);
-      if (videoRef.current) videoRef.current.currentTime = nextStart;
-      setCurrentTime(nextStart);
-    } else if (drag.mode === "end") {
-      const nextEnd = Math.min(
-        durationSec,
-        Math.max(
-          drag.originEnd + deltaSec,
-          trimStart + CLIP_MIN_DURATION_SECONDS,
-        ),
-      );
-      setTrimEnd(nextEnd);
-      if (videoRef.current) videoRef.current.currentTime = nextEnd;
-      setCurrentTime(nextEnd);
-    } else if (drag.mode === "move") {
-      const span = drag.originEnd - drag.originStart;
-      const nextStart = Math.max(
-        0,
-        Math.min(drag.originStart + deltaSec, durationSec - span),
-      );
-      setTrimStart(nextStart);
-      setTrimEnd(nextStart + span);
-      if (videoRef.current) videoRef.current.currentTime = nextStart;
-      setCurrentTime(nextStart);
-    }
-  };
-
-  const onTimelinePointerUp = () => {
-    dragRef.current = null;
-  };
-
-  const onHandleKeyDown = (
-    e: ReactKeyboardEvent<HTMLButtonElement>,
-    handle: "start" | "end",
-  ) => {
-    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
-    e.preventDefault();
-    const step = e.shiftKey ? 5 : 1;
-    const delta = e.key === "ArrowLeft" ? -step : step;
-    if (handle === "start") {
-      const next = Math.max(
-        0,
-        Math.min(trimStart + delta, trimEnd - CLIP_MIN_DURATION_SECONDS),
-      );
-      setTrimStart(next);
-      if (videoRef.current) videoRef.current.currentTime = next;
-      setCurrentTime(next);
-    } else {
-      const next = Math.min(
-        durationSec,
-        Math.max(trimEnd + delta, trimStart + CLIP_MIN_DURATION_SECONDS),
-      );
-      setTrimEnd(next);
-      if (videoRef.current) videoRef.current.currentTime = next;
-      setCurrentTime(next);
-    }
+  const handleScrub = (time: number) => {
+    if (isTrimming) return;
+    if (videoRef.current) videoRef.current.currentTime = time;
+    setCurrentTime(time);
   };
 
   const handleDownloadFull = () => {
@@ -349,29 +239,29 @@ export default function ClipDialog({
     const ac = new AbortController();
     trimAbortRef.current = ac;
     setPhase("trimming");
-    setTrimProgress(0);
+    setProgress(0);
     setInlineError(null);
     try {
       const { blob: trimmed, ext } = await trimClipInBrowser({
         video,
         trimStartSec: trimStart,
         trimEndSec: trimEnd,
-        onProgress: setTrimProgress,
+        onProgress: setProgress,
         signal: ac.signal,
       });
       triggerBlobDownload(trimmed, formatClipFilename(handle, anchorDate, ext));
       setPhase("ready");
-      setTrimProgress(null);
+      setProgress(null);
     } catch {
       if (ac.signal.aborted) return;
       setInlineError(t("clip-error-generic"));
       setPhase("ready");
-      setTrimProgress(null);
+      setProgress(null);
     }
   };
 
   const handlePrimaryDownload = async () => {
-    if (!blob) return;
+    if (!blob || isTrimming) return;
     if (!isTrimmed) {
       handleDownloadFull();
       return;
@@ -384,7 +274,7 @@ export default function ClipDialog({
     const ac = new AbortController();
     trimAbortRef.current = ac;
     setPhase("trimming");
-    setTrimProgress(null);
+    setProgress(null);
     setInlineError(null);
     try {
       const { start, end } = computeTrimTimestamps(
@@ -393,17 +283,17 @@ export default function ClipDialog({
         trimStart,
         trimEnd,
       );
-      const trimmed = await fetchClipBlob({
+      const { blob: trimmed } = await fetchClipBlob({
         agent,
         streamer,
         start,
         end,
         signal: ac.signal,
-        onProgress: ({ fraction }) => setTrimProgress(fraction),
+        onProgress: ({ fraction }) => setProgress(fraction),
       });
       triggerBlobDownload(trimmed, formatClipFilename(handle, end, "mp4"));
       setPhase("ready");
-      setTrimProgress(null);
+      setProgress(null);
     } catch (err) {
       if (ac.signal.aborted) return;
       if (err instanceof ClipFetchError && err.code === "ClipNotFound") {
@@ -414,16 +304,9 @@ export default function ClipDialog({
         setInlineError(t("clip-error-generic"));
       }
       setPhase("ready");
-      setTrimProgress(null);
+      setProgress(null);
     }
   };
-
-  const startPct = durationSec > 0 ? (trimStart / durationSec) * 100 : 0;
-  const endPct = durationSec > 0 ? (trimEnd / durationSec) * 100 : 100;
-  const playheadPct =
-    durationSec > 0
-      ? Math.min(100, Math.max(0, (currentTime / durationSec) * 100))
-      : 0;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -444,18 +327,18 @@ export default function ClipDialog({
               <div
                 className={cn(
                   "bg-primary h-full transition-all duration-150",
-                  loadProgress === null && "w-1/3 animate-pulse",
+                  progress === null && "w-1/3 animate-pulse",
                 )}
                 style={
-                  loadProgress !== null
-                    ? { width: `${Math.round(loadProgress * 100)}%` }
+                  progress !== null
+                    ? { width: `${Math.round(progress * 100)}%` }
                     : undefined
                 }
               />
             </div>
-            {loadProgress !== null && (
+            {progress !== null && (
               <span className="text-muted-foreground text-xs tabular-nums">
-                {Math.round(loadProgress * 100)}%
+                {Math.round(progress * 100)}%
               </span>
             )}
           </div>
@@ -471,7 +354,7 @@ export default function ClipDialog({
           </div>
         )}
 
-        {(phase === "ready" || phase === "trimming") && objectUrl && (
+        {(phase === "ready" || isTrimming) && objectUrl && (
           <div className="space-y-4">
             <div className="relative aspect-video w-full overflow-hidden rounded-xl bg-black">
               <video
@@ -482,14 +365,18 @@ export default function ClipDialog({
                 onLoadedMetadata={handleLoadedMetadata}
                 onTimeUpdate={handleTimeUpdate}
                 onClick={togglePlay}
-                className="h-full w-full cursor-pointer object-contain"
+                className={cn(
+                  "h-full w-full object-contain",
+                  isTrimming ? "cursor-default" : "cursor-pointer",
+                )}
               />
               <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between bg-gradient-to-t from-black/75 to-transparent px-3 py-2">
                 <div className="pointer-events-auto flex items-center gap-2">
                   <button
                     type="button"
+                    disabled={isTrimming}
                     onClick={togglePlay}
-                    className="flex size-8 items-center justify-center rounded-md text-white hover:bg-white/15"
+                    className="flex size-8 items-center justify-center rounded-md text-white hover:bg-white/15 disabled:opacity-40"
                     aria-label={playing ? t("pause") : t("play")}
                   >
                     {playing ? (
@@ -521,115 +408,21 @@ export default function ClipDialog({
               </div>
             </div>
 
-            <div className="space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5">
-                  {PRESETS.map((p) => {
-                    const disabled = p.seconds > durationSec + 0.5;
-                    const active =
-                      Math.abs(
-                        selectedSpan - Math.min(p.seconds, durationSec),
-                      ) < 0.75;
-                    return (
-                      <button
-                        key={p.label}
-                        type="button"
-                        disabled={disabled || phase === "trimming"}
-                        onClick={() => applyPreset(p.seconds)}
-                        className={cn(
-                          "rounded-md border px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-40",
-                          active
-                            ? "border-primary bg-primary/15 text-foreground"
-                            : "border-border bg-muted/50 text-muted-foreground hover:text-foreground",
-                        )}
-                      >
-                        {p.label}
-                      </button>
-                    );
-                  })}
-                </div>
-                <span
-                  className={cn(
-                    "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs tabular-nums",
-                    serverExpired
-                      ? "border-border bg-muted text-muted-foreground"
-                      : "border-primary/30 bg-primary/10 text-foreground",
-                  )}
-                >
-                  <Clock className="size-3" aria-hidden />
-                  {serverExpired
-                    ? "Browser trim"
-                    : t("clip-server-window-remaining", {
-                        time: formatSeconds(serverSecondsLeft),
-                      })}
-                </span>
-              </div>
-
-              <div
-                ref={timelineRef}
-                onPointerMove={onTimelinePointerMove}
-                onPointerUp={onTimelinePointerUp}
-                onPointerCancel={onTimelinePointerUp}
-                className="bg-muted border-border relative h-12 touch-none overflow-hidden rounded-lg border select-none"
-              >
-                <div
-                  className="bg-primary/20 border-primary absolute inset-y-0 cursor-grab border-y-2 active:cursor-grabbing"
-                  style={{
-                    left: `${startPct}%`,
-                    width: `${endPct - startPct}%`,
-                  }}
-                  onPointerDown={(e) => onTimelinePointerDown(e, "move")}
-                />
-                <div
-                  className="bg-foreground/90 pointer-events-none absolute inset-y-0 w-0.5"
-                  style={{ left: `${playheadPct}%` }}
-                />
-                <button
-                  type="button"
-                  role="slider"
-                  aria-label={t("clip-range-start")}
-                  aria-valuemin={0}
-                  aria-valuemax={Math.max(
-                    0,
-                    Math.round(trimEnd - CLIP_MIN_DURATION_SECONDS),
-                  )}
-                  aria-valuenow={Math.round(trimStart)}
-                  onPointerDown={(e) => onTimelinePointerDown(e, "start")}
-                  onKeyDown={(e) => onHandleKeyDown(e, "start")}
-                  style={{ left: `calc(${startPct}% - 6px)` }}
-                  className="bg-primary absolute inset-y-0 flex w-3 cursor-ew-resize items-center justify-center rounded-l-md"
-                >
-                  <span className="bg-primary-foreground h-5 w-0.5 rounded-full" />
-                </button>
-                <button
-                  type="button"
-                  role="slider"
-                  aria-label={t("clip-range-end")}
-                  aria-valuemin={Math.round(
-                    Math.min(
-                      durationSec,
-                      trimStart + CLIP_MIN_DURATION_SECONDS,
-                    ),
-                  )}
-                  aria-valuemax={Math.round(durationSec)}
-                  aria-valuenow={Math.round(trimEnd)}
-                  onPointerDown={(e) => onTimelinePointerDown(e, "end")}
-                  onKeyDown={(e) => onHandleKeyDown(e, "end")}
-                  style={{ left: `calc(${endPct}% - 6px)` }}
-                  className="bg-primary absolute inset-y-0 flex w-3 cursor-ew-resize items-center justify-center rounded-r-md"
-                >
-                  <span className="bg-primary-foreground h-5 w-0.5 rounded-full" />
-                </button>
-              </div>
-              <div className="text-muted-foreground flex justify-between text-xs tabular-nums">
-                <span>
-                  -{formatSeconds(Math.max(0, durationSec - trimStart))}
-                </span>
-                <span>
-                  -{formatSeconds(Math.max(0, durationSec - trimEnd))}
-                </span>
-              </div>
-            </div>
+            <ClipTrimTimeline
+              durationSec={durationSec}
+              trimStart={trimStart}
+              trimEnd={trimEnd}
+              currentTime={currentTime}
+              disabled={isTrimming}
+              serverExpired={serverExpired}
+              serverSecondsLeft={serverSecondsLeft}
+              browserTrimSupported={browserTrimSupported}
+              onChange={(s, e) => {
+                setTrimStart(s);
+                setTrimEnd(e);
+              }}
+              onScrub={handleScrub}
+            />
 
             {serverExpired && (
               <p className="text-muted-foreground bg-muted/60 border-border rounded-lg border px-3 py-2 text-xs">
@@ -645,7 +438,7 @@ export default function ClipDialog({
               </p>
             )}
 
-            {phase === "trimming" && (
+            {isTrimming && (
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-medium">
@@ -653,9 +446,9 @@ export default function ClipDialog({
                       ? t("clip-trimming-in-browser")
                       : t("clip-downloading-trim")}
                   </span>
-                  {trimProgress !== null && (
+                  {progress !== null && (
                     <span className="text-muted-foreground tabular-nums">
-                      {Math.round(trimProgress * 100)}%
+                      {Math.round(progress * 100)}%
                     </span>
                   )}
                 </div>
@@ -663,11 +456,11 @@ export default function ClipDialog({
                   <div
                     className={cn(
                       "bg-primary h-full transition-all duration-150",
-                      trimProgress === null && "w-1/3 animate-pulse",
+                      progress === null && "w-1/3 animate-pulse",
                     )}
                     style={
-                      trimProgress !== null
-                        ? { width: `${Math.round(trimProgress * 100)}%` }
+                      progress !== null
+                        ? { width: `${Math.round(progress * 100)}%` }
                         : undefined
                     }
                   />
@@ -680,7 +473,7 @@ export default function ClipDialog({
                 <Button
                   type="button"
                   variant={browserTrimSupported ? "outline" : "default"}
-                  disabled={phase === "trimming"}
+                  disabled={isTrimming}
                   onClick={handleDownloadFull}
                 >
                   <Download className="size-4" aria-hidden />
@@ -690,7 +483,7 @@ export default function ClipDialog({
               {(!isTrimmed || !serverExpired || browserTrimSupported) && (
                 <Button
                   type="button"
-                  disabled={phase === "trimming"}
+                  disabled={isTrimming}
                   onClick={() => void handlePrimaryDownload()}
                 >
                   <Download className="size-4" aria-hidden />

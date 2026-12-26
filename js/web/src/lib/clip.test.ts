@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ClipFetchError,
   clampTrimRange,
@@ -6,11 +6,24 @@ import {
   fetchClipBlob,
   formatClipFilename,
   formatSeconds,
+  isClipPolicy,
   mapClipHttpError,
+  trimClipInBrowser,
 } from "./clip";
 
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
 describe("clip helpers", () => {
-  it("maps HTTP status codes to ClipFetchError codes", () => {
+  it("validates clip policies and maps HTTP status codes", () => {
+    expect(isClipPolicy("off")).toBe(true);
+    expect(isClipPolicy("following")).toBe(true);
+    expect(isClipPolicy("streamerFollows")).toBe(true);
+    expect(isClipPolicy("on")).toBe(true);
+    expect(isClipPolicy("bogus")).toBe(false);
+
     expect(mapClipHttpError(401).code).toBe("AuthenticationRequired");
     expect(mapClipHttpError(403).code).toBe("ClipNotAllowed");
     expect(mapClipHttpError(404).code).toBe("ClipNotFound");
@@ -18,7 +31,7 @@ describe("clip helpers", () => {
     expect(mapClipHttpError(500).code).toBe("Unknown");
   });
 
-  it("streams clip bytes and reports determinate progress", async () => {
+  it("streams clip bytes, parses X-Clip-Start-Ms, and reports progress", async () => {
     const chunk1 = new Uint8Array([1, 2, 3, 4]);
     const chunk2 = new Uint8Array([5, 6, 7, 8]);
     const body = new ReadableStream<Uint8Array>({
@@ -31,7 +44,11 @@ describe("clip helpers", () => {
     const fetchHandler = vi.fn().mockResolvedValue(
       new Response(body, {
         status: 200,
-        headers: { "Content-Length": "8", "Content-Type": "video/mp4" },
+        headers: {
+          "Content-Length": "8",
+          "Content-Type": "video/mp4",
+          "X-Clip-Start-Ms": "1760000000000",
+        },
       }),
     );
     const progress: Array<{
@@ -39,14 +56,12 @@ describe("clip helpers", () => {
       total: number | null;
       fraction: number | null;
     }> = [];
-    const start = new Date("2026-12-26T00:00:00.000Z");
-    const end = new Date("2026-12-26T00:02:00.000Z");
 
-    const blob = await fetchClipBlob({
+    const result = await fetchClipBlob({
       agent: { fetchHandler },
       streamer: "did:plc:alice",
-      start,
-      end,
+      start: new Date("2026-12-26T00:00:00.000Z"),
+      end: new Date("2026-12-26T00:02:00.000Z"),
       onProgress: (p) => progress.push(p),
     });
 
@@ -55,8 +70,9 @@ describe("clip helpers", () => {
     expect(url).toContain("/xrpc/place.stream.live.getClip?");
     expect(url).toContain("streamer=did%3Aplc%3Aalice");
     expect(init.method).toBe("GET");
-    expect(blob.size).toBe(8);
-    expect(blob.type).toBe("video/mp4");
+    expect(result.blob.size).toBe(8);
+    expect(result.blob.type).toBe("video/mp4");
+    expect(result.startMs).toBe(1760000000000);
     expect(progress).toEqual([
       { loaded: 4, total: 8, fraction: 0.5 },
       { loaded: 8, total: 8, fraction: 1 },
@@ -81,14 +97,14 @@ describe("clip helpers", () => {
     });
   });
 
-  it("clamps trim ranges and computes wall-clock ISO timestamps", () => {
+  it("clamps trim ranges and computes wall-clock timestamps", () => {
     expect(clampTrimRange(-5, 10, 120)).toEqual([0, 10]);
     expect(clampTrimRange(119, 120, 120, 3)).toEqual([117, 120]);
 
     const windowStartMs = Date.parse("2026-12-26T10:00:00.000Z");
     const ts = computeTrimTimestamps(windowStartMs, 120, 30, 75);
-    expect(ts.startIso).toBe("2026-12-26T10:00:30.000Z");
-    expect(ts.endIso).toBe("2026-12-26T10:01:15.000Z");
+    expect(ts.start.toISOString()).toBe("2026-12-26T10:00:30.000Z");
+    expect(ts.end.toISOString()).toBe("2026-12-26T10:01:15.000Z");
   });
 
   it("formats clip filenames and duration labels", () => {
@@ -101,5 +117,106 @@ describe("clip helpers", () => {
     );
     expect(formatSeconds(0)).toBe("0:00");
     expect(formatSeconds(125)).toBe("2:05");
+  });
+
+  it("does not hang in trimClipInBrowser when currentTime is already at trimStartSec", async () => {
+    const stopTrack = vi.fn();
+    const fakeStream = {
+      getTracks: () => [{ stop: stopTrack }],
+    } as unknown as MediaStream;
+
+    class FakeMediaRecorder {
+      static isTypeSupported = () => true;
+      state: RecordingState = "inactive";
+      ondataavailable: ((ev: { data: Blob }) => void) | null = null;
+      onstop: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      start() {
+        this.state = "recording";
+      }
+      stop() {
+        this.state = "inactive";
+        this.ondataavailable?.({
+          data: new Blob(["ok"], { type: "video/mp4" }),
+        });
+        this.onstop?.();
+      }
+    }
+    vi.stubGlobal("MediaRecorder", FakeMediaRecorder);
+
+    const video = document.createElement("video");
+    let ct = 10;
+    Object.defineProperty(video, "currentTime", {
+      get: () => ct,
+      set: (v: number) => {
+        ct = v;
+      },
+    });
+    Object.defineProperty(video, "muted", {
+      value: false,
+      writable: true,
+    });
+    Object.defineProperty(video, "paused", {
+      value: true,
+      writable: true,
+    });
+    vi.spyOn(video, "pause").mockImplementation(() => {});
+    vi.spyOn(video, "play").mockImplementation(async () => {
+      ct = 15;
+    });
+    (
+      video as HTMLVideoElement & { captureStream: () => MediaStream }
+    ).captureStream = () => fakeStream;
+
+    const result = await trimClipInBrowser({
+      video,
+      trimStartSec: 10,
+      trimEndSec: 15,
+    });
+    expect(result.ext).toBe("mp4");
+    expect(result.blob.size).toBe(2);
+    expect(stopTrack).toHaveBeenCalledTimes(1);
+    expect(video.muted).toBe(false);
+  });
+
+  it("restores muted state and stops tracks if MediaRecorder constructor throws", async () => {
+    const stopTrack = vi.fn();
+    const fakeStream = {
+      getTracks: () => [{ stop: stopTrack }],
+    } as unknown as MediaStream;
+
+    class ThrowingMediaRecorder {
+      static isTypeSupported = () => false;
+      constructor() {
+        throw new Error("boom");
+      }
+    }
+    vi.stubGlobal("MediaRecorder", ThrowingMediaRecorder);
+
+    const video = document.createElement("video");
+    let ct = 10;
+    Object.defineProperty(video, "currentTime", {
+      get: () => ct,
+      set: (v: number) => {
+        ct = v;
+      },
+    });
+    Object.defineProperty(video, "muted", {
+      value: false,
+      writable: true,
+    });
+    vi.spyOn(video, "pause").mockImplementation(() => {});
+    (
+      video as HTMLVideoElement & { captureStream: () => MediaStream }
+    ).captureStream = () => fakeStream;
+
+    await expect(
+      trimClipInBrowser({
+        video,
+        trimStartSec: 10,
+        trimEndSec: 15,
+      }),
+    ).rejects.toThrow("boom");
+    expect(video.muted).toBe(false);
   });
 });

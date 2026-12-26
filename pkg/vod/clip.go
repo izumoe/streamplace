@@ -42,8 +42,26 @@ type clipPart struct {
 // blindly concatenatable MUXL, so the clip's MP4 is a synthesized faststart
 // header followed by their bytes verbatim, C2PA signatures included.
 type Clip struct {
-	store blob.Store
-	parts []clipPart
+	store   blob.Store
+	parts   []clipPart
+	release func()
+}
+
+// Close releases any cached disk snapshot pins held by this clip.
+func (c *Clip) Close() {
+	if c == nil || c.release == nil {
+		return
+	}
+	c.release()
+	c.release = nil
+}
+
+// FirstStartMs returns the start timestamp (Unix ms) of the clip's earliest segment.
+func (c *Clip) FirstStartMs() int64 {
+	if c == nil || len(c.parts) == 0 {
+		return 0
+	}
+	return c.parts[0].startMs
 }
 
 // SegmentBuffer is a node's in-memory buffer of recent segments; a
@@ -105,10 +123,13 @@ func FindClipWithCache(ctx context.Context, state *statedb.StatefulDB, store blo
 		recorded[ms] = true
 	}
 	if cache != nil && !moderation {
-		c.parts = append(c.parts, cache.parts(did, fromMs, toMs, recorded)...)
+		parts, release := cache.parts(did, fromMs, toMs, recorded)
+		c.parts = append(c.parts, parts...)
+		c.release = release
 	}
 	sort.SliceStable(c.parts, func(i, j int) bool { return c.parts[i].startMs < c.parts[j].startMs })
 	if len(c.parts) == 0 {
+		c.Close()
 		return nil, ErrClipNotFound
 	}
 	return c, nil

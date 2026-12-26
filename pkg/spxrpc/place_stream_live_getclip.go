@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/labstack/echo/v4"
+	"golang.org/x/time/rate"
 
 	"stream.place/streamplace/pkg/log"
 	"stream.place/streamplace/pkg/vod"
@@ -68,11 +69,39 @@ func (s *Server) canClip(ctx context.Context, callerDID, streamerDID string) (bo
 	}
 }
 
+func (s *Server) allowClipRate(callerDID string) bool {
+	if s.clipLimiters == nil {
+		return true
+	}
+	v, found := s.clipLimiters.Get(callerDID)
+	if !found {
+		lim := rate.NewLimiter(rate.Every(3*time.Second), 4)
+		_ = s.clipLimiters.Add(callerDID, lim, 0)
+		v, _ = s.clipLimiters.Get(callerDID)
+	}
+	lim, ok := v.(*rate.Limiter)
+	if !ok {
+		return true
+	}
+	return lim.Allow()
+}
+
 func (s *Server) HandleGetClip(c echo.Context) error {
 	ctx := c.Request().Context()
 	caller := GetCaller(ctx)
 	if caller == nil {
 		return echo.NewHTTPError(http.StatusUnauthorized, "AuthenticationRequired")
+	}
+	if !s.allowClipRate(caller.DID) {
+		return echo.NewHTTPError(http.StatusTooManyRequests, "RateLimitExceeded")
+	}
+	if s.clipSem != nil {
+		select {
+		case s.clipSem <- struct{}{}:
+			defer func() { <-s.clipSem }()
+		default:
+			return echo.NewHTTPError(http.StatusServiceUnavailable, "ClipUnavailable")
+		}
 	}
 	start, err := time.Parse(time.RFC3339, c.QueryParam("start"))
 	if err != nil {
@@ -112,10 +141,11 @@ func (s *Server) HandleGetClip(c echo.Context) error {
 		return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
 	}
 	if s.clipCache != nil {
-		if err := s.clipCache.Save(ctx, did, clip); err != nil {
+		if err := s.clipCache.Save(did, clip); err != nil {
 			log.Warn(ctx, "getClip: failed to cache clip to disk", "streamer", did, "error", err)
 		}
 	}
+	defer clip.Close()
 	header, err := clip.Header(ctx)
 	if err != nil {
 		return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
@@ -124,6 +154,10 @@ func (s *Server) HandleGetClip(c echo.Context) error {
 	h := c.Response().Header()
 	h.Set("Content-Type", "video/mp4")
 	h.Set("Content-Length", strconv.FormatInt(int64(len(header))+clip.BodySize(), 10))
+	if startMs := clip.FirstStartMs(); startMs > 0 {
+		h.Set("X-Clip-Start-Ms", strconv.FormatInt(startMs, 10))
+		h.Set("Access-Control-Expose-Headers", "Content-Length, X-Clip-Start-Ms")
+	}
 	c.Response().WriteHeader(http.StatusOK)
 	if _, err := c.Response().Write(header); err != nil {
 		return nil

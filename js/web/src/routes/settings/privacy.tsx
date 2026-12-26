@@ -1,5 +1,6 @@
 import { Card, CardRow } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
+import { type ClipPolicy, isClipPolicy } from "@/lib/clip";
 import { useSession } from "@/lib/session";
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
@@ -14,8 +15,6 @@ import {
 export const Route = createFileRoute("/settings/privacy")({
   component: PrivacySettings,
 });
-
-type ClipPolicy = "off" | "following" | "streamerFollows" | "on";
 
 const CLIP_POLICY_OPTIONS: readonly {
   value: ClipPolicy;
@@ -43,15 +42,6 @@ const CLIP_POLICY_OPTIONS: readonly {
     descKey: "clip-policy-off-desc",
   },
 ];
-
-function isClipPolicy(value: unknown): value is ClipPolicy {
-  return (
-    value === "off" ||
-    value === "following" ||
-    value === "streamerFollows" ||
-    value === "on"
-  );
-}
 
 function PrivacySettings() {
   const { t } = useTranslation("settings");

@@ -347,12 +347,7 @@ func (a *StreamplaceAPI) HandleWebsocket(ctx context.Context) httprouter.Handle 
 				log.Error(ctx, "could not marshal livestream", "error", err)
 				return
 			}
-			if settings, err := a.Model.GetServerSettings(ctx, a.CLI.BroadcasterHost, repoDID); err == nil && settings != nil {
-				if rec, err := settings.ToStreamplaceServerSettings(); err == nil {
-					lsv.ClipPolicy = rec.ClipPolicy
-				}
-			}
-			a.ATSync.DecorateAuthorProfile(ctx, &lsv.Author)
+			a.ATSync.DecorateLivestreamView(ctx, lsv)
 			initialBurst <- lsv
 		}()
 

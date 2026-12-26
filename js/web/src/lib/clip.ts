@@ -2,6 +2,17 @@ export const CLIP_WINDOW_SECONDS = 120;
 export const CLIP_SERVER_TIMER_SECONDS = 300;
 export const CLIP_MIN_DURATION_SECONDS = 3;
 
+export type ClipPolicy = "off" | "following" | "streamerFollows" | "on";
+
+export function isClipPolicy(value: unknown): value is ClipPolicy {
+  return (
+    value === "off" ||
+    value === "following" ||
+    value === "streamerFollows" ||
+    value === "on"
+  );
+}
+
 export type ClipErrorCode =
   | "ClipNotAllowed"
   | "ClipNotFound"
@@ -62,7 +73,7 @@ export async function fetchClipBlob({
     total: number | null;
     fraction: number | null;
   }) => void;
-}): Promise<Blob> {
+}): Promise<{ blob: Blob; startMs: number | null }> {
   const params = new URLSearchParams({
     streamer,
     start: start.toISOString(),
@@ -77,6 +88,10 @@ export async function fetchClipBlob({
     throw mapClipHttpError(res.status, bodyText);
   }
 
+  const startMsHeader = res.headers.get("X-Clip-Start-Ms");
+  const startMs =
+    startMsHeader && /^\d+$/.test(startMsHeader) ? Number(startMsHeader) : null;
+
   const contentLengthHeader = res.headers.get("Content-Length");
   const total =
     contentLengthHeader && /^\d+$/.test(contentLengthHeader)
@@ -86,20 +101,28 @@ export async function fetchClipBlob({
   if (!res.body) {
     const blob = await res.blob();
     onProgress?.({ loaded: blob.size, total: total ?? blob.size, fraction: 1 });
-    return blob.type ? blob : new Blob([blob], { type: "video/mp4" });
+    return {
+      blob: blob.type ? blob : new Blob([blob], { type: "video/mp4" }),
+      startMs,
+    };
   }
 
   const reader = res.body.getReader();
-  const chunks: Uint8Array<ArrayBuffer>[] = [];
+  const chunks: BlobPart[] = [];
   let loaded = 0;
 
   while (true) {
     const { done, value } = await reader.read();
     if (done) break;
     if (!value) continue;
-    const copy = new Uint8Array(value.byteLength);
-    copy.set(value);
-    chunks.push(copy);
+    // Avoid doubling heap on multi-MB clips when the backing store is already an ArrayBuffer.
+    if (value.buffer instanceof ArrayBuffer) {
+      chunks.push(value as Uint8Array<ArrayBuffer>);
+    } else {
+      const copy = new Uint8Array(value.byteLength);
+      copy.set(value);
+      chunks.push(copy);
+    }
     loaded += value.byteLength;
     onProgress?.({
       loaded,
@@ -108,7 +131,7 @@ export async function fetchClipBlob({
     });
   }
 
-  return new Blob(chunks, { type: "video/mp4" });
+  return { blob: new Blob(chunks, { type: "video/mp4" }), startMs };
 }
 
 export function clampTrimRange(
@@ -132,15 +155,11 @@ export function computeTrimTimestamps(
   windowDurationSec: number,
   trimStartSec: number,
   trimEndSec: number,
-): { start: Date; end: Date; startIso: string; endIso: string } {
+): { start: Date; end: Date } {
   const [s, e] = clampTrimRange(trimStartSec, trimEndSec, windowDurationSec, 0);
-  const start = new Date(windowStartMs + Math.round(s * 1000));
-  const end = new Date(windowStartMs + Math.round(e * 1000));
   return {
-    start,
-    end,
-    startIso: start.toISOString(),
-    endIso: end.toISOString(),
+    start: new Date(windowStartMs + Math.round(s * 1000)),
+    end: new Date(windowStartMs + Math.round(e * 1000)),
   };
 }
 
@@ -182,7 +201,6 @@ export function triggerBlobDownload(blob: Blob, filename: string): void {
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
-  // Defer revocation slightly so the browser starts the download cleanly.
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
@@ -200,7 +218,7 @@ export function supportsBrowserTrim(): boolean {
   );
 }
 
-export function pickRecorderMimeType(): string {
+function pickRecorderMimeType(): string {
   if (typeof MediaRecorder === "undefined") return "";
   const candidates = [
     "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
@@ -246,42 +264,57 @@ export async function trimClipInBrowser({
   const prevMuted = video.muted;
   const prevTime = video.currentTime;
   const prevPaused = video.paused;
-
-  video.pause();
-  video.muted = true;
-  await new Promise<void>((resolve, reject) => {
-    const onSeeked = () => {
-      cleanup();
-      resolve();
-    };
-    const onAbort = () => {
-      cleanup();
-      reject(new DOMException("Aborted", "AbortError"));
-    };
-    const cleanup = () => {
-      video.removeEventListener("seeked", onSeeked);
-      signal?.removeEventListener("abort", onAbort);
-    };
-    if (signal?.aborted) {
-      onAbort();
-      return;
-    }
-    video.addEventListener("seeked", onSeeked, { once: true });
-    signal?.addEventListener("abort", onAbort, { once: true });
-    video.currentTime = trimStartSec;
-  });
-
-  const stream = capture();
-  const recorder = mimeType
-    ? new MediaRecorder(stream, { mimeType })
-    : new MediaRecorder(stream);
-  const chunks: BlobPart[] = [];
-
-  recorder.ondataavailable = (ev) => {
-    if (ev.data && ev.data.size > 0) chunks.push(ev.data);
-  };
+  let stream: MediaStream | null = null;
 
   try {
+    video.pause();
+    video.muted = true;
+
+    if (signal?.aborted) {
+      throw new DOMException("Aborted", "AbortError");
+    }
+
+    // Setting currentTime to its existing value never fires `seeked`.
+    if (Math.abs(video.currentTime - trimStartSec) > 0.01) {
+      await new Promise<void>((resolve, reject) => {
+        const cleanup = () => {
+          video.removeEventListener("seeked", onSeeked);
+          video.removeEventListener("error", onError);
+          signal?.removeEventListener("abort", onAbort);
+        };
+        const onSeeked = () => {
+          cleanup();
+          resolve();
+        };
+        const onError = () => {
+          cleanup();
+          reject(new Error("Could not seek preview video."));
+        };
+        const onAbort = () => {
+          cleanup();
+          reject(new DOMException("Aborted", "AbortError"));
+        };
+        video.addEventListener("seeked", onSeeked, { once: true });
+        video.addEventListener("error", onError, { once: true });
+        signal?.addEventListener("abort", onAbort, { once: true });
+        video.currentTime = trimStartSec;
+      });
+    }
+
+    if (signal?.aborted) {
+      throw new DOMException("Aborted", "AbortError");
+    }
+
+    stream = capture();
+    const recorder = mimeType
+      ? new MediaRecorder(stream, { mimeType })
+      : new MediaRecorder(stream);
+    const chunks: BlobPart[] = [];
+
+    recorder.ondataavailable = (ev) => {
+      if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+    };
+
     return await new Promise<{ blob: Blob; ext: "mp4" | "webm" }>(
       (resolve, reject) => {
         let finished = false;
@@ -332,7 +365,7 @@ export async function trimClipInBrowser({
       },
     );
   } finally {
-    stream.getTracks().forEach((t) => t.stop());
+    stream?.getTracks().forEach((t) => t.stop());
     video.muted = prevMuted;
     video.currentTime = prevTime;
     if (!prevPaused) {

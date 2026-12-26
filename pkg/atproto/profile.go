@@ -80,3 +80,36 @@ func (atsync *ATProtoSynchronizer) DecorateChatProfiles(ctx context.Context, mes
 		message = message.ReplyTo.ChatDefs_MessageView
 	}
 }
+
+// DecorateLivestreamView hydrates author metadata and the node's clip policy.
+func (atsync *ATProtoSynchronizer) DecorateLivestreamView(ctx context.Context, lsv *placestream.Livestream_LivestreamView) {
+	if lsv == nil {
+		return
+	}
+	atsync.DecorateAuthorProfile(ctx, &lsv.Author)
+	if atsync.CLI == nil || lsv.Author.Did == "" {
+		return
+	}
+	if settings, err := atsync.Model.GetServerSettings(ctx, atsync.CLI.BroadcasterHost, lsv.Author.Did); err == nil && settings != nil {
+		if rec, err := settings.ToStreamplaceServerSettings(); err == nil {
+			lsv.ClipPolicy = rec.ClipPolicy
+		}
+	}
+}
+
+func (atsync *ATProtoSynchronizer) republishLivestreamClipPolicy(ctx context.Context, rkey, userDID string, clipPolicy *string) {
+	if atsync.CLI == nil || rkey != atsync.CLI.BroadcasterHost || atsync.Bus == nil {
+		return
+	}
+	ls, err := atsync.Model.GetLatestLivestreamForRepo(userDID)
+	if err != nil || ls == nil {
+		return
+	}
+	lsv, err := ls.ToLivestreamView()
+	if err != nil {
+		return
+	}
+	lsv.ClipPolicy = clipPolicy
+	atsync.DecorateAuthorProfile(ctx, &lsv.Author)
+	go atsync.Bus.Publish(userDID, lsv)
+}

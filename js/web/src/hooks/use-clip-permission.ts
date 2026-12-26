@@ -1,13 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
 import { useSession } from "../lib/session";
 import { useStore } from "../lib/store";
-import { useStreamplaceUrl } from "../lib/store/hooks";
-import { useFollow } from "./use-follow";
+import { useOAuthSession, useStreamplaceUrl } from "../lib/store/hooks";
+import { fetchFollowingUser, useFollow } from "./use-follow";
 
 export type ClipPermission = {
   allowed: boolean;
   needsLogin: boolean;
-  loading: boolean;
   reasonKey:
     | "clip-disabled-node"
     | "clip-disabled-streamer"
@@ -16,20 +15,42 @@ export type ClipPermission = {
     | null;
 };
 
-async function checkFollow(
+const ALLOW: ClipPermission = {
+  allowed: true,
+  needsLogin: false,
+  reasonKey: null,
+};
+
+const LOGIN_REQUIRED: ClipPermission = {
+  allowed: true,
+  needsLogin: true,
+  reasonKey: null,
+};
+
+function deny(
+  reasonKey: NonNullable<ClipPermission["reasonKey"]>,
+): ClipPermission {
+  return { allowed: false, needsLogin: false, reasonKey };
+}
+
+function originMatchesNode(
   nodeUrl: string,
-  userDID: string,
-  subjectDID: string,
-  signal?: AbortSignal,
-): Promise<boolean> {
-  const params = new URLSearchParams({ userDID, subjectDID });
-  const res = await fetch(
-    `${nodeUrl}/xrpc/place.stream.graph.getFollowingUser?${params.toString()}`,
-    { credentials: "include", signal },
-  );
-  if (!res.ok) return false;
-  const data: { follow?: { uri?: string } } = await res.json();
-  return Boolean(data.follow?.uri);
+  issuerUrl: string | undefined,
+): boolean {
+  if (!issuerUrl) return false;
+  try {
+    const node = new URL(nodeUrl);
+    const issuer = new URL(issuerUrl);
+    if (node.protocol === "http:" && node.hostname === "localhost") {
+      node.hostname = "127.0.0.1";
+    }
+    if (issuer.protocol === "http:" && issuer.hostname === "localhost") {
+      issuer.hostname = "127.0.0.1";
+    }
+    return node.origin === issuer.origin;
+  } catch {
+    return false;
+  }
 }
 
 export function useClipPermission({
@@ -43,119 +64,44 @@ export function useClipPermission({
 }): ClipPermission {
   const clipsEnabled = useStore((s) => s.clipsEnabled);
   const { did: viewerDid } = useSession();
+  const oauthSession = useOAuthSession();
   const nodeUrl = useStreamplaceUrl();
   const policy = clipPolicy || "on";
 
-  const needsViewerFollow =
-    clipsEnabled &&
-    !isStreamer &&
+  const hasMatchingSession =
     Boolean(viewerDid) &&
-    Boolean(streamerDid) &&
-    policy === "following";
-  const viewerFollow = useFollow(needsViewerFollow ? streamerDid : undefined);
+    (!oauthSession ||
+      originMatchesNode(nodeUrl, oauthSession.serverMetadata?.issuer));
 
-  const needsStreamerFollow =
-    clipsEnabled &&
-    !isStreamer &&
-    Boolean(viewerDid) &&
-    Boolean(streamerDid) &&
-    policy === "streamerFollows";
+  const canCheckFollow =
+    clipsEnabled && !isStreamer && hasMatchingSession && Boolean(streamerDid);
+
+  const viewerFollow = useFollow(
+    canCheckFollow && policy === "following" ? streamerDid : undefined,
+  );
 
   const streamerFollowQuery = useQuery({
-    queryKey: ["clip-follow", nodeUrl, policy, viewerDid, streamerDid],
-    enabled: needsStreamerFollow,
+    queryKey: ["clip-follow", nodeUrl, viewerDid, streamerDid],
+    enabled: canCheckFollow && policy === "streamerFollows",
     staleTime: 30_000,
     queryFn: ({ signal }) =>
-      checkFollow(nodeUrl, streamerDid!, viewerDid!, signal),
+      fetchFollowingUser(nodeUrl, streamerDid!, viewerDid!, signal).then(
+        Boolean,
+      ),
   });
 
-  if (!clipsEnabled) {
-    return {
-      allowed: false,
-      needsLogin: false,
-      loading: false,
-      reasonKey: "clip-disabled-node",
-    };
-  }
-  if (isStreamer) {
-    return {
-      allowed: true,
-      needsLogin: false,
-      loading: false,
-      reasonKey: null,
-    };
-  }
-  if (policy === "off") {
-    return {
-      allowed: false,
-      needsLogin: false,
-      loading: false,
-      reasonKey: "clip-disabled-streamer",
-    };
-  }
-  if (!viewerDid) {
-    return { allowed: true, needsLogin: true, loading: false, reasonKey: null };
-  }
-  if (policy === "on") {
-    return {
-      allowed: true,
-      needsLogin: false,
-      loading: false,
-      reasonKey: null,
-    };
-  }
+  if (!clipsEnabled) return deny("clip-disabled-node");
+  if (isStreamer && hasMatchingSession) return ALLOW;
+  if (policy === "off") return deny("clip-disabled-streamer");
+  if (!hasMatchingSession) return LOGIN_REQUIRED;
+  if (policy === "on") return ALLOW;
   if (policy === "following") {
-    if (viewerFollow.loading) {
-      return {
-        allowed: false,
-        needsLogin: false,
-        loading: true,
-        reasonKey: "clip-restricted-followers",
-      };
-    }
-    if (viewerFollow.following) {
-      return {
-        allowed: true,
-        needsLogin: false,
-        loading: false,
-        reasonKey: null,
-      };
-    }
-    return {
-      allowed: false,
-      needsLogin: false,
-      loading: false,
-      reasonKey: "clip-restricted-followers",
-    };
+    return viewerFollow.following ? ALLOW : deny("clip-restricted-followers");
   }
   if (policy === "streamerFollows") {
-    if (streamerFollowQuery.isLoading) {
-      return {
-        allowed: false,
-        needsLogin: false,
-        loading: true,
-        reasonKey: "clip-restricted-streamer-follows",
-      };
-    }
-    if (streamerFollowQuery.data) {
-      return {
-        allowed: true,
-        needsLogin: false,
-        loading: false,
-        reasonKey: null,
-      };
-    }
-    return {
-      allowed: false,
-      needsLogin: false,
-      loading: false,
-      reasonKey: "clip-restricted-streamer-follows",
-    };
+    return streamerFollowQuery.data
+      ? ALLOW
+      : deny("clip-restricted-streamer-follows");
   }
-  return {
-    allowed: false,
-    needsLogin: false,
-    loading: false,
-    reasonKey: "clip-disabled-streamer",
-  };
+  return deny("clip-disabled-streamer");
 }

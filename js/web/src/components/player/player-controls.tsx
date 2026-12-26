@@ -64,6 +64,12 @@ import { PlayerSeekBar } from "./player-seek-bar";
 const PLAYBACK_RATES = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
 const FEEDBACK_DURATION_MS = 1500;
 
+export type PlayerClipControl = {
+  allowed: boolean;
+  tooltip: string;
+  onClip: () => void;
+};
+
 export type PlayerControlsProps = {
   audioStems?: AudioStem[];
   audioMix?: AudioMix;
@@ -112,11 +118,7 @@ export type PlayerControlsProps = {
   /** Toggle the danmu overlay. */
   onShowDanmuChange: (showDanmu: boolean) => void;
   /** Optional live clip button configuration. */
-  clip?: {
-    allowed: boolean;
-    tooltip: string;
-    onClip: () => void;
-  };
+  clip?: PlayerClipControl;
 };
 
 export function shouldShowUnmutePrompt(playing: boolean, muted: boolean) {

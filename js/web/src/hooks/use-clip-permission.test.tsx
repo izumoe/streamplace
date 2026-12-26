@@ -48,9 +48,7 @@ async function renderHook(args: {
     );
   });
   await act(async () => {
-    await vi.waitFor(() => {
-      if (latest.loading) throw new Error("still loading");
-    });
+    await new Promise((r) => setTimeout(r, 20));
   });
   return latest;
 }
@@ -63,6 +61,7 @@ describe("useClipPermission", () => {
       ...initialState,
       url: "https://node.example",
       clipsEnabled: true,
+      oauthSession: null,
     });
     container = document.createElement("div");
     root = createRoot(container);
@@ -101,6 +100,26 @@ describe("useClipPermission", () => {
     sessionState.did = null;
     const perm = await renderHook({
       streamerDid: "did:plc:streamer",
+      isStreamer: false,
+    });
+    expect(perm).toMatchObject({
+      allowed: true,
+      needsLogin: true,
+      reasonKey: null,
+    });
+  });
+
+  it("prompts login when oauthSession issuer origin does not match active node", async () => {
+    useStore.setState({
+      url: "https://node-b.example",
+      oauthSession: {
+        did: "did:plc:viewer",
+        serverMetadata: { issuer: "https://node-a.example" },
+      } as never,
+    });
+    const perm = await renderHook({
+      streamerDid: "did:plc:streamer",
+      clipPolicy: "on",
       isStreamer: false,
     });
     expect(perm).toMatchObject({
