@@ -1,0 +1,22 @@
+{
+  "name": "Streamplace",
+  "slug": "streamplace",
+  "wordmark": "stream.place",
+  "defaultSiteTitle": "My Streamplace Node",
+  "monochrome": false,
+  "colors": {
+    "ink": "#0A0A0B",
+    "paper": "#ffffff",
+    "iconBackground": "#ffffff",
+    "iconForeground": "#0A0A0B",
+    "adaptiveIconBackground": "#111113",
+    "adaptiveIconForeground": "#0A0A0B",
+    "splashBackground": "#ffffff",
+    "splashForeground": "#0A0A0B",
+    "tileBackground": "#111113",
+    "tileForeground": "#ffffff",
+    "tileHairline": "rgba(255,255,255,0.10)",
+    "bannerBackground": "#ffffff",
+    "bannerForeground": "#0A0A0B"
+  }
+}

@@ -12,7 +12,7 @@ import (
 	"github.com/golang/freetype"
 	"github.com/golang/freetype/truetype"
 	"golang.org/x/image/font"
-	"stream.place/streamplace/pkg/assets"
+	"golang.org/x/image/font/gofont/gomono"
 )
 
 type TextRenderer struct {
@@ -28,11 +28,7 @@ func NewTextRenderer() (*TextRenderer, error) {
 }
 
 func loadFont() (*truetype.Font, error) {
-	fontBytes, err := assets.Fonts.ReadFile("fonts/GeistMono-Regular.ttf")
-	if err != nil {
-		return nil, err
-	}
-	return freetype.ParseFont(fontBytes)
+	return freetype.ParseFont(gomono.TTF)
 }
 
 func (tr *TextRenderer) GenerateImage(textContent string, fgColorHex string, bgColorHex string, fontSize float64) ([]byte, error) {

@@ -82,7 +82,7 @@ func TestBundledAssetsAndFonts(t *testing.T) {
 		require.NoError(t, err, name)
 		require.NotEmpty(t, data, name)
 	}
-	for _, name := range []string{"fonts/Geist-Regular.ttf", "fonts/GeistMono-Regular.ttf", "fonts/Geist-SemiBold.ttf"} {
+	for _, name := range []string{"fonts/AtkinsonHyperlegibleNext-Regular.ttf", "fonts/AtkinsonHyperlegibleNext-SemiBold.ttf"} {
 		data, err := fs.ReadFile(assets.Fonts, name)
 		require.NoError(t, err, name)
 		require.NotEmpty(t, data, name)

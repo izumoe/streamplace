@@ -520,12 +520,6 @@ darwin-arm64:
 		&& cd -; \
 	fi
 
-# link your local version of mist for dev
-.PHONY: link-mist
-link-mist:
-	rm -rf subprojects/mistserver
-	ln -s $$(realpath ../mistserver) ./subprojects/mistserver
-
 # link your local version of gstreamer
 .PHONY: link-gstreamer
 link-gstreamer:
