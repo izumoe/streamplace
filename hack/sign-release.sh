@@ -5,7 +5,7 @@
 #
 #   make sign SIGN_INPUT=dist/streamplace-<version>-sign-input.tar.gz
 #
-# With no SIGN_INPUT, signs the in-place build tree (build-darwin-*/streamplace).
+# With no SIGN_INPUT, signs the in-place build tree (build-darwin-arm64/streamplace).
 #
 # This machine needs rcodesign. It does not need Go, Node, Meson, or the rest
 # of the build toolchain when SIGN_INPUT is used.
@@ -77,7 +77,7 @@ fi
 mkdir -p "$OUT_DIR"
 ARTIFACTS=()
 
-for arch in amd64 arm64; do
+for arch in arm64; do
   if [ -n "$INPUT" ]; then
     BIN="$SIGN_ROOT/darwin-$arch/streamplace"
   else

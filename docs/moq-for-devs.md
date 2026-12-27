@@ -406,7 +406,7 @@ configuration changes; the next request gets a new catalog.
 
 ## Measuring live latency
 
-Use the configured [Docker builder](../.claude/skills/streamplace-docker/SKILL.md)
+Use the configured [Docker builder](local-ci.md)
 and the existing browser harness. Build a fresh frontend and node before running:
 
 ```sh

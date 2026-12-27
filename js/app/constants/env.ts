@@ -1,2 +1,0 @@
-export const EXPO_PUBLIC_STREAMPLACE_URL =
-  process.env.EXPO_PUBLIC_STREAMPLACE_URL;

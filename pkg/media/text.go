@@ -12,7 +12,7 @@ import (
 	"github.com/golang/freetype"
 	"github.com/golang/freetype/truetype"
 	"golang.org/x/image/font"
-	"stream.place/streamplace/js/app"
+	"stream.place/streamplace/pkg/assets"
 )
 
 type TextRenderer struct {
@@ -28,7 +28,7 @@ func NewTextRenderer() (*TextRenderer, error) {
 }
 
 func loadFont() (*truetype.Font, error) {
-	fontBytes, err := app.AssetFiles.ReadFile("assets/fonts/GeistMono-Regular.ttf")
+	fontBytes, err := assets.Fonts.ReadFile("fonts/GeistMono-Regular.ttf")
 	if err != nil {
 		return nil, err
 	}

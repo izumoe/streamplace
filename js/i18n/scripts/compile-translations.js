@@ -160,7 +160,7 @@ function compileTranslations() {
   }
 
   const outputDirs = [LOCALES_OUTPUT_DIR];
-  for (const consumer of ["app", "web"]) {
+  for (const consumer of ["web"]) {
     const publicDir = path.join(__dirname, "..", "..", consumer, "public");
     if (fs.existsSync(publicDir)) {
       outputDirs.push(path.join(publicDir, "locales"));

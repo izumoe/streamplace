@@ -75,100 +75,7 @@ app: install
 
 .PHONY: app-cached
 app-cached:
-	if [ ! -f js/app/dist/metadata.json ] || [ ! -f js/app/dist/expoConfig.json ] || [ ! -f js/web/dist/index.html ]; then $(MAKE) app; else echo "frontends already built, run make app to rebuild"; fi
-
-.PHONY: mobile-prebuild
-mobile-prebuild: install
-	pnpm --filter @streamplace/app native:prebuild
-
-ANDROID_KEYSTORE_PASSWORD?=streamplace
-ANDROID_KEYSTORE_ALIAS?=alias_name
-ANDROID_KEYSTORE_BASE64?=
-export ANDROID_KEYSTORE_PASSWORD ANDROID_KEYSTORE_ALIAS
-ANDROID_SIGNING_OPTS= \
-	-Pandroid.injected.signing.store.file="$(abspath my-release-key.keystore)" \
-	-Pandroid.injected.signing.store.password="$$ANDROID_KEYSTORE_PASSWORD" \
-	-Pandroid.injected.signing.key.alias="$$ANDROID_KEYSTORE_ALIAS" \
-	-Pandroid.injected.signing.key.password="$$ANDROID_KEYSTORE_PASSWORD"
-ANDROID_VERIFY_SIGNING=jarsigner -verify -strict -keystore "$(abspath my-release-key.keystore)" -storepass:env ANDROID_KEYSTORE_PASSWORD
-
-.PHONY: android-keystore
-android-keystore:
-	umask 077; \
-	if [ -n "$$ANDROID_KEYSTORE_BASE64" ]; then \
-		echo "$$ANDROID_KEYSTORE_BASE64" | base64 -d > my-release-key.keystore; \
-	fi; \
-	if [ ! -f my-release-key.keystore ]; then \
-		keytool -genkey -v -keystore my-release-key.keystore -alias "$$ANDROID_KEYSTORE_ALIAS" -keyalg RSA -keysize 2048 -validity 10000 -storepass:env ANDROID_KEYSTORE_PASSWORD -keypass:env ANDROID_KEYSTORE_PASSWORD -dname "CN=Streamplace, OU=Streamplace, O=Streamplace, L=Streamplace, S=Streamplace, C=US"; \
-	fi
-
-.PHONY: android
-android: app mobile-prebuild .build/bundletool.jar
-	$(MAKE) android-release
-	$(MAKE) android-debug
-
-.PHONY: android-release
-android-release: .build/bundletool.jar android-keystore
-	@if grep -q e2e_network_security_config js/app/android/app/src/main/AndroidManifest.xml; then \
-		echo "js/app/android was prebuilt for e2e (make android-e2e); run 'make mobile-prebuild' before a release build"; \
-		exit 1; \
-	fi
-	export NODE_ENV=production \
-	&& cd ./js/app/android \
-	&& ./gradlew :app:bundleRelease $(ANDROID_SIGNING_OPTS) \
-	&& cd - \
-	&& mv ./js/app/android/app/build/outputs/bundle/release/app-release.aab ./bin/streamplace-$(VERSION)-android-release.aab \
-	&& $(ANDROID_VERIFY_SIGNING) ./bin/streamplace-$(VERSION)-android-release.aab "$$ANDROID_KEYSTORE_ALIAS" \
-	&& cd bin \
-	&& java -jar ../.build/bundletool.jar build-apks --ks ../my-release-key.keystore --ks-key-alias "$$ANDROID_KEYSTORE_ALIAS" --ks-pass "pass:$$ANDROID_KEYSTORE_PASSWORD" --bundle=streamplace-$(VERSION)-android-release.aab --output=streamplace-$(VERSION)-android-release.apks --mode=universal \
-	&& unzip streamplace-$(VERSION)-android-release.apks && mv universal.apk streamplace-$(VERSION)-android-release.apk && rm toc.pb
-
-# The release build for the Maestro suite (hack/e2e-local.sh): it trusts
-# user-installed CAs and never takes OTA updates (SP_E2E_BUILD in
-# js/app/app.config.ts). For testing only; never ship it.
-.PHONY: android-e2e
-android-e2e: .build/bundletool.jar android-keystore
-	cd js/app && SP_E2E_BUILD=true pnpm run native:prebuild
-	export NODE_ENV=production \
-	&& cd ./js/app/android \
-	&& ./gradlew :app:bundleRelease $(ANDROID_SIGNING_OPTS) \
-	&& cd - \
-	&& mv ./js/app/android/app/build/outputs/bundle/release/app-release.aab ./bin/streamplace-$(VERSION)-android-e2e.aab \
-	&& $(ANDROID_VERIFY_SIGNING) ./bin/streamplace-$(VERSION)-android-e2e.aab "$$ANDROID_KEYSTORE_ALIAS" \
-	&& cd bin \
-	&& java -jar ../.build/bundletool.jar build-apks --overwrite --ks ../my-release-key.keystore --ks-key-alias "$$ANDROID_KEYSTORE_ALIAS" --ks-pass "pass:$$ANDROID_KEYSTORE_PASSWORD" --bundle=streamplace-$(VERSION)-android-e2e.aab --output=streamplace-$(VERSION)-android-e2e.apks --mode=universal \
-	&& unzip -o streamplace-$(VERSION)-android-e2e.apks && mv universal.apk streamplace-$(VERSION)-android-e2e.apk && rm toc.pb
-
-.PHONY: android-debug
-android-debug: .build/bundletool.jar android-keystore
-	export NODE_ENV=production \
-	&& cd ./js/app/android \
-	&& ./gradlew :app:bundleDebug $(ANDROID_SIGNING_OPTS) \
-	&& cd - \
-	&& mv ./js/app/android/app/build/outputs/bundle/debug/app-debug.aab ./bin/streamplace-$(VERSION)-android-debug.aab \
-	&& $(ANDROID_VERIFY_SIGNING) ./bin/streamplace-$(VERSION)-android-debug.aab "$$ANDROID_KEYSTORE_ALIAS" \
-	&& cd bin \
-	&& java -jar ../.build/bundletool.jar build-apks --ks ../my-release-key.keystore --ks-key-alias "$$ANDROID_KEYSTORE_ALIAS" --ks-pass "pass:$$ANDROID_KEYSTORE_PASSWORD" --bundle=streamplace-$(VERSION)-android-debug.aab --output=streamplace-$(VERSION)-android-debug.apks --mode=universal \
-	&& unzip streamplace-$(VERSION)-android-debug.apks && mv universal.apk streamplace-$(VERSION)-android-debug.apk && rm toc.pb
-
-.PHONY: ios
-ios: app mobile-prebuild
-	bash -eu -c ' \
-		set -- ./js/app/ios/*.xcworkspace; \
-		workspace="$$1"; \
-		scheme="$${workspace##*/}"; \
-		scheme="$${scheme%.xcworkspace}"; \
-		xcodebuild \
-		-workspace "$$workspace" \
-		-sdk iphoneos \
-		-destination "generic/platform=iOS" \
-		-configuration Release \
-		-scheme "$$scheme" \
-		-archivePath ./bin/streamplace-$(VERSION)-ios-release.xcarchive \
-		CODE_SIGNING_ALLOWED=NO \
-		clean archive \
-	&& cd bin \
-	&& tar -czvf streamplace-$(VERSION)-ios-release.xcarchive.tar.gz streamplace-$(VERSION)-ios-release.xcarchive'
+	if [ ! -f js/web/dist/index.html ]; then $(MAKE) app; else echo "frontends already built, run make app to rebuild"; fi
 
 #    _____  ____
 #   / ____|/ __ \
@@ -218,19 +125,17 @@ BASE_OPTS = \
 		-D "gst-plugins-good:png=enabled" \
 		-D "gst-plugins-good:videobox=enabled" \
 		-D "gst-plugins-good:jpeg=enabled" \
-		-D "gst-plugins-good:audioparsers=enabled" \
 		-D "gst-plugins-bad:videoparsers=enabled" \
 		-D "gst-plugins-bad:mpegtsmux=enabled" \
 		-D "gst-plugins-bad:mpegtsdemux=enabled" \
 		-D "gst-plugins-bad:codectimestamper=enabled" \
 		-D "gst-plugins-bad:opus=enabled" \
-		-D "gst-plugins-bad:rtmp2=enabled" \
 		-D "gst-plugins-good:flv=enabled" \
 		-D "gst-plugins-ugly:x264=enabled" \
 		-D "gst-plugins-ugly:gpl=enabled" \
 		-D "x264:asm=enabled" \
 		-D "gstreamer-full:gst-full=enabled" \
-		-D "gstreamer-full:gst-full-plugins=libgstflv.a;libgstrtmp2.a;libgstopusparse.a;libgstcodectimestamper.a;libgstrtp.a;libgstaudioresample.a;libgstlibav.a;libgstmatroska.a;libgstmultifile.a;libgstjpeg.a;libgstaudiotestsrc.a;libgstaudioconvert.a;libgstaudioparsers.a;libgstfdkaac.a;libgstisomp4.a;libgstapp.a;libgstvideoconvertscale.a;libgstvideobox.a;libgstvideorate.a;libgstpng.a;libgstcompositor.a;libgstaudiorate.a;libgstx264.a;libgstopus.a;libgstvideotestsrc.a;libgstvideoparsersbad.a;libgstaudioparsers.a;libgstmpegtsmux.a;libgstmpegtsdemux.a;libgstplayback.a;libgsttypefindfunctions.a;libgstcoretracers.a;libgstcodec2json.a" \
+		-D "gstreamer-full:gst-full-plugins=libgstflv.a;libgstrtmp2.a;libgstopusparse.a;libgstcodectimestamper.a;libgstrtp.a;libgstaudioresample.a;libgstlibav.a;libgstmatroska.a;libgstmultifile.a;libgstjpeg.a;libgstaudiotestsrc.a;libgstaudioconvert.a;libgstaudioparsers.a;libgstfdkaac.a;libgstisomp4.a;libgstapp.a;libgstvideoconvertscale.a;libgstvideobox.a;libgstvideorate.a;libgstpng.a;libgstcompositor.a;libgstaudiorate.a;libgstx264.a;libgstopus.a;libgstvideotestsrc.a;libgstvideoparsersbad.a;libgstmpegtsmux.a;libgstmpegtsdemux.a;libgstplayback.a;libgsttypefindfunctions.a;libgstcoretracers.a;libgstcodec2json.a" \
 		-D "gstreamer-full:gst-full-libraries=gstreamer-controller-1.0,gstreamer-plugins-base-1.0,gstreamer-pbutils-1.0" \
 		-D "gstreamer-full:gst-full-elements=coreelements:concat,filesrc,filesink,queue,queue2,multiqueue,typefind,tee,capsfilter,fakesink,identity" \
 		-D "gstreamer-full:bad=enabled" \
@@ -246,7 +151,6 @@ BASE_OPTS = \
 		-D "gst-plugins-bad:glib_assert=false" \
 		-D "gst-plugins-base:glib_assert=false" \
 		-D "gst-plugins-ugly:glib_assert=false" \
-		-D "glib:glib_assert=false" \
 		-D "glib:glib_assert=false" \
 		-D "gst-libav:glib_assert=false" \
 		-D "gst-plugins-good:adaptivedemux2=disabled" \
@@ -339,11 +243,11 @@ test-vod:
 
 # Local builds of Streamplace with node and app.
 
-# The long-running build container for this checkout: named after the
-# checkout directory (streamplace-N), with the whole parent directory
+# The long-running build container for this checkout, named after the
+# checkout directory, with the whole parent directory
 # bind-mounted at the same path so sibling checkouts are visible. Both
 # targets are idempotent and adopt a container that already exists (under
-# either name) or is stopped. See .claude/skills/streamplace-docker/SKILL.md.
+# either name) or is stopped.
 .PHONY: container
 container:
 	bash hack/container.sh ensure
@@ -354,13 +258,6 @@ container:
 .PHONY: dev-container
 dev-container:
 	bash hack/container.sh dev-setup
-
-# Cold checkout to a proven dev environment: container, dependencies, embedded
-# frontends, dev binaries, Playwright browser and a passing e2e run. Idempotent
-# — re-run it after a branch switch and it redoes only what went stale.
-.PHONY: provision
-provision:
-	bash hack/provision.sh
 
 .PHONY: dev-setup
 dev-setup:
@@ -465,8 +362,6 @@ lexicons:
 # glex is the standalone Go lexicon codegen tool (github.com/streamplace/glex).
 # It generates Go types that serialize as canonical DAG-CBOR via go-dasl,
 # using the glex runtime (github.com/streamplace/glex/runtime) for the data model.
-GO_LEXICON_GEN := github.com/streamplace/glex/cmd/glex
-
 .PHONY: go-lexicons
 go-lexicons:
 	go tool github.com/streamplace/glex/cmd/glex install \
@@ -559,10 +454,6 @@ ci-test: app
 	&& cargo install uniffi-bindgen-go --git https://github.com/kegsay/uniffi-bindgen-go --rev f1f1064871faf05377c75e098d525d530d402d38 --root .build \
 	&& mv .build/bin/uniffi-bindgen-go .build/bin/uniffi-bindgen-go-forked
 
-.build/bundletool.jar:
-	mkdir -p .build \
-	&& curl -L -o ./.build/bundletool.jar https://github.com/google/bundletool/releases/download/1.17.0/bundletool-all-1.17.0.jar
-
 #    _____ _____   ____   _____ _____
 #   / ____|  __ \ / __ \ / ____/ ____|
 #  | |    | |__) | |  | | (___| (___
@@ -580,7 +471,6 @@ ci-test: app
 
 # linux-amd64 (native)
 # linux-arm64
-# darwin-amd64
 # darwin-arm64
 
 .PHONY: streamplace
@@ -606,29 +496,6 @@ linux-arm64:
 	BUILDDIR=build-linux-arm64 \
 	CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc \
 	$(MAKE) -j $(shell nproc) archive
-
-.PHONY: darwin-amd64
-darwin-amd64:
-	export CC=x86_64-apple-darwin24.4-clang \
-	&& export CC_X86_64_APPLE_DARWIN=x86_64-apple-darwin24.4-clang \
-	&& export CXX_X86_64_APPLE_DARWIN=x86_64-apple-darwin24.4-clang++ \
-	&& export AR_X86_64_APPLE_DARWIN=x86_64-apple-darwin24.4-ar \
-	&& export CARGO_TARGET_X86_64_APPLE_DARWIN_LINKER=x86_64-apple-darwin24.4-clang \
-	&& export LD=x86_64-apple-darwin24.4-ld \
-	&& export CROSS_COMPILE=1 \
-	&& export MACOSX_DEPLOYMENT_TARGET=12.3 \
-	&& export MESON_SETUP_OPTS="--cross-file util/osxcross-darwin-amd64.ini" \
-	&& export BUILDDIR=build-darwin-amd64 \
-	&& $(MAKE) -j $(shell nproc) streamplace \
-	&& if [ "$(SKIP_SIGN)" = "1" ]; then \
-		echo "SKIP_SIGN=1: leaving build-darwin-amd64/streamplace unsigned"; \
-	else \
-		./util/osxcross-codesign.sh ./build-darwin-amd64/streamplace \
-		&& mkdir -p bin \
-		&& cd build-darwin-amd64 \
-		&& tar -czvf ../bin/streamplace-$(VERSION)-darwin-amd64.tar.gz ./streamplace \
-		&& cd -; \
-	fi
 
 .PHONY: darwin-arm64
 darwin-arm64:
@@ -684,12 +551,6 @@ link-ffmpeg:
 docker:
 	docker build -f docker/local.Dockerfile -t dist.stream.place/streamplace/streamplace:local .
 
-.PHONY: docker-build
-docker-build: docker-build-builder docker-build-in-container
-
-.PHONY: docker-test
-docker-test: docker-build-builder docker-test-in-container
-
 DOCKER_BUILD_OPTS?=
 BUILDER_TARGET?=builder
 .PHONY: docker-build-builder
@@ -734,11 +595,6 @@ docker-shell:
 #  |_____/_____|_____/   |_|  |_|  \_\\____/
 
 # Versioning and optional local Debian packages. Releases publish on GitHub.
-
-.PHONY: release
-release: install
-	$(MAKE) lexicons
-	pnpm run release
 
 FPM_BASE_OPTS= \
 	-s dir \

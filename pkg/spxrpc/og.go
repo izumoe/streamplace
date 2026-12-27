@@ -26,8 +26,8 @@ import (
 	"github.com/patrickmn/go-cache"
 	"github.com/tdewolff/canvas"
 	"github.com/tdewolff/canvas/renderers"
-	"stream.place/streamplace/js/app"
 	"stream.place/streamplace/pkg/aqhttp"
+	"stream.place/streamplace/pkg/assets"
 	"stream.place/streamplace/pkg/log"
 	"stream.place/streamplace/pkg/model"
 )
@@ -540,42 +540,18 @@ func hashString(s string) int {
 // redesign; the Atkinson files it used to load no longer ship, which left
 // the card panicking with an empty font family).
 func getAtkinsonRegular() ([]byte, error) {
-	files, err := app.Assets()
-	if err != nil {
-		return nil, fmt.Errorf("failed to get app assets: %w", err)
-	}
-
-	file, err := files.Open("fonts/Geist-Regular.ttf")
-	if err != nil {
-		return nil, fmt.Errorf("failed to open regular font: %w", err)
-	}
-	defer file.Close()
-
-	data, err := io.ReadAll(file)
+	data, err := assets.Fonts.ReadFile("fonts/Geist-Regular.ttf")
 	if err != nil {
 		return nil, fmt.Errorf("failed to read regular font: %w", err)
 	}
-
 	return data, nil
 }
 
-// getAtkinsonBold returns the bold Atkinson Hyperlegible Next font data from app filesystem
+// getAtkinsonBold returns the bold Atkinson Hyperlegible Next font data from embedded assets
 func getAtkinsonBold() ([]byte, error) {
-	files, err := app.Assets()
-	if err != nil {
-		return nil, fmt.Errorf("failed to get app assets: %w", err)
-	}
-
-	file, err := files.Open("fonts/Geist-SemiBold.ttf")
-	if err != nil {
-		return nil, fmt.Errorf("failed to open bold font: %w", err)
-	}
-	defer file.Close()
-
-	data, err := io.ReadAll(file)
+	data, err := assets.Fonts.ReadFile("fonts/Geist-SemiBold.ttf")
 	if err != nil {
 		return nil, fmt.Errorf("failed to read bold font: %w", err)
 	}
-
 	return data, nil
 }

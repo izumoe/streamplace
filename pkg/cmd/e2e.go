@@ -207,7 +207,7 @@ func startNode(ctx context.Context, self string, env e2eDevEnv, dataDir string, 
 
 // waitForNode waits for the node at httpAddr to answer /api/healthz. Bounded,
 // so a node that never comes up reports why instead of hanging the harness
-// (and `make provision`) with no output forever.
+// with no output forever.
 func waitForNode(ctx context.Context, httpAddr string) error {
 	healthURL := fmt.Sprintf("http://%s/api/healthz", httpAddr)
 	httpClient := &http.Client{Timeout: 2 * time.Second}

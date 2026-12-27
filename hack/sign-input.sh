@@ -4,8 +4,8 @@
 #
 #   make build-signable
 #
-# Produces unsigned darwin binaries, then
-# packs them into dist/streamplace-<version>-sign-input.tar.gz. Carry that file
+# Produces unsigned darwin-arm64 binary, then
+# packs it into dist/streamplace-<version>-sign-input.tar.gz. Carry that file
 # (and this checkout at the recorded commit) to the machine with the Developer
 # ID certificate, then run `make sign SIGN_INPUT=...` there.
 #
@@ -31,8 +31,8 @@ step "version and frontends"
 run make version
 run make app
 
-step "darwin binaries (unsigned)"
-for arch in amd64 arm64; do
+step "darwin binary (unsigned)"
+for arch in arm64; do
   run make "darwin-$arch" SKIP_SIGN=1
 done
 
@@ -41,7 +41,7 @@ VERSION="$(run go run ./pkg/config/git/git.go -v)"
 COMMIT="$(run git rev-parse HEAD)"
 rm -rf "$OUT"
 mkdir -p "$OUT"
-for arch in amd64 arm64; do
+for arch in arm64; do
   mkdir -p "$OUT/darwin-$arch"
   cp "build-darwin-$arch/streamplace" "$OUT/darwin-$arch/streamplace"
 done

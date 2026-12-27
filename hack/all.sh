@@ -5,15 +5,10 @@
 #
 #   make all
 #
-# This runs the test suite, Linux/macOS node targets, both Android APKs,
-# and iOS. Artifacts land in bin/; the iOS archive stays on the macOS
-# machine that builds it.
+# This runs the test suite and Linux/macOS node targets. Artifacts land in
+# bin/.
 #
 # Publishing is handled by the GitHub tag workflow, never by this script.
-#
-# iOS is the one job that cannot run on Linux. Set MAC_HOST (and optionally
-# MAC_REPO) to dispatch it to a macOS machine with the same checkout; otherwise
-# it is reported as skipped. Set ALL_STRICT=1 to make skips fatal.
 #
 # A fresh checkout is assumed, like a CI runner. `make all` reconfigures
 # build-linux-amd64 for the static release build; the test job uses
@@ -23,7 +18,6 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 REPO="$PWD"
 TEST_BUILDDIR="${TEST_BUILDDIR:-build-test-linux-amd64}"
-SKIPPED=()
 
 step() {
   printf '\n==> %s\n' "$*"
@@ -85,44 +79,7 @@ target() {
 
 target linux-amd64
 target linux-arm64
-target darwin-amd64
 target darwin-arm64
 
-# ---------------------------------------------------------------------------
-# android jobs
-# ---------------------------------------------------------------------------
-# Local builds leave artifacts in bin/ without uploading them.
-step "mobile prebuild"
-run make mobile-prebuild
-
-step "android-debug"
-run make android-debug
-
-step "android-release"
-run make android-release
-
-# ---------------------------------------------------------------------------
-# iOS: requires Xcode, so it stays on macOS
-# ---------------------------------------------------------------------------
-if [ -n "${MAC_HOST:-}" ]; then
-  step "ios on $MAC_HOST"
-  COMMIT="$(git rev-parse HEAD)"
-  MAC_REPO="${MAC_REPO:-$REPO}"
-  # The remote checkout must be at the same commit; --make all does not push.
-  ssh "$MAC_HOST" "cd '$MAC_REPO' && test \"\$(git rev-parse HEAD)\" = '$COMMIT' && make version install app ios"
-else
-  SKIPPED+=("build-ios: needs macOS; set MAC_HOST=user@host (and MAC_REPO=/path/to/checkout)")
-fi
-
-# ---------------------------------------------------------------------------
-# report
-# ---------------------------------------------------------------------------
 printf '\n'
-if [ "${#SKIPPED[@]}" -gt 0 ]; then
-  printf 'skipped (cannot run on this host):\n'
-  printf '  - %s\n' "${SKIPPED[@]}"
-  if [ "${ALL_STRICT:-0}" = "1" ]; then
-    exit 1
-  fi
-fi
 echo "make all: done"

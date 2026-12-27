@@ -5,16 +5,7 @@
       "project": ["src/**/*.ts"]
     }
   },
-  "ignoreWorkspaces": [
-    "js/app",
-    "js/brand",
-    "js/config-react-native-webrtc",
-    "js/e2e-web"
-  ],
+  "ignoreWorkspaces": ["js/brand", "js/e2e-web"],
   "include": ["unlisted"],
-  "ignore": [
-    ".*tamagui.config.ts.*",
-    "js/components/src/crypto-polyfill.native.tsx",
-    "subprojects/**"
-  ]
+  "ignore": ["subprojects/**"]
 }
