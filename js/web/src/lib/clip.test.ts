@@ -2,12 +2,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ClipFetchError,
   clampTrimRange,
+  clipAccessModeToDistributionPolicy,
   computeTrimTimestamps,
   fetchClipBlob,
   formatClipFilename,
   formatSeconds,
-  isClipPolicy,
   mapClipHttpError,
+  resolveClipAccessMode,
   trimClipInBrowser,
 } from "./clip";
 
@@ -17,21 +18,63 @@ afterEach(() => {
 });
 
 describe("clip helpers", () => {
-  it("validates clip policies and maps HTTP status codes", () => {
-    expect(isClipPolicy("off")).toBe(true);
-    expect(isClipPolicy("following")).toBe(true);
-    expect(isClipPolicy("streamerFollows")).toBe(true);
-    expect(isClipPolicy("on")).toBe(true);
-    expect(isClipPolicy("bogus")).toBe(false);
+  it("resolves and encodes clippingPolicy + clippingOKBy and maps HTTP status codes", () => {
+    expect(resolveClipAccessMode(undefined)).toBe("everyone");
+    expect(resolveClipAccessMode({ clippingPolicy: "on" })).toBe("everyone");
+    expect(
+      resolveClipAccessMode({ clippingPolicy: "on", clippingOKBy: "all" }),
+    ).toBe("everyone");
+    expect(
+      resolveClipAccessMode({
+        clippingPolicy: "on",
+        clippingOKBy: "followers",
+      }),
+    ).toBe("followers");
+    expect(
+      resolveClipAccessMode({
+        clippingPolicy: "on",
+        clippingOKBy: "streamerFollows",
+      }),
+    ).toBe("streamerFollows");
+    expect(
+      resolveClipAccessMode({ clippingPolicy: "on", clippingOKBy: "mods" }),
+    ).toBe("mods");
+    expect(
+      resolveClipAccessMode({ clippingPolicy: "on", clippingOKBy: "bogus" }),
+    ).toBe("off");
+    expect(resolveClipAccessMode({ clippingPolicy: "mods" })).toBe("mods");
+    expect(resolveClipAccessMode({ clippingPolicy: "off" })).toBe("off");
+    expect(resolveClipAccessMode({ clippingPolicy: "bogus" })).toBe("off");
+
+    expect(clipAccessModeToDistributionPolicy("everyone")).toEqual({
+      clippingPolicy: "on",
+      clippingOKBy: "all",
+    });
+    expect(clipAccessModeToDistributionPolicy("followers")).toEqual({
+      clippingPolicy: "on",
+      clippingOKBy: "followers",
+    });
+    expect(clipAccessModeToDistributionPolicy("streamerFollows")).toEqual({
+      clippingPolicy: "on",
+      clippingOKBy: "streamerFollows",
+    });
+    expect(clipAccessModeToDistributionPolicy("mods")).toEqual({
+      clippingPolicy: "on",
+      clippingOKBy: "mods",
+    });
+    expect(clipAccessModeToDistributionPolicy("off")).toEqual({
+      clippingPolicy: "off",
+    });
 
     expect(mapClipHttpError(401).code).toBe("AuthenticationRequired");
     expect(mapClipHttpError(403).code).toBe("ClipNotAllowed");
     expect(mapClipHttpError(404).code).toBe("ClipNotFound");
+    expect(mapClipHttpError(429).code).toBe("RateLimitExceeded");
     expect(mapClipHttpError(503).code).toBe("ClipUnavailable");
     expect(mapClipHttpError(500).code).toBe("Unknown");
   });
 
-  it("streams clip bytes, parses X-Clip-Start-Ms, and reports progress", async () => {
+  it("streams clip bytes, parses X-Clip-Start, and reports progress", async () => {
     const chunk1 = new Uint8Array([1, 2, 3, 4]);
     const chunk2 = new Uint8Array([5, 6, 7, 8]);
     const body = new ReadableStream<Uint8Array>({
@@ -47,7 +90,7 @@ describe("clip helpers", () => {
         headers: {
           "Content-Length": "8",
           "Content-Type": "video/mp4",
-          "X-Clip-Start-Ms": "1760000000000",
+          "X-Clip-Start": "2025-10-09T08:53:20Z",
         },
       }),
     );

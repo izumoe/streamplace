@@ -2,21 +2,56 @@ export const CLIP_WINDOW_SECONDS = 120;
 export const CLIP_SERVER_TIMER_SECONDS = 300;
 export const CLIP_MIN_DURATION_SECONDS = 3;
 
-export type ClipPolicy = "off" | "following" | "streamerFollows" | "on";
+export type ClippingPolicy = "on" | "off";
+export type ClippingOKBy = "all" | "followers" | "streamerFollows" | "mods";
+export type ClipAccessMode =
+  "everyone" | "followers" | "streamerFollows" | "mods" | "off";
 
-export function isClipPolicy(value: unknown): value is ClipPolicy {
-  return (
-    value === "off" ||
-    value === "following" ||
-    value === "streamerFollows" ||
-    value === "on"
-  );
+export type DistributionClipPolicy = {
+  clippingPolicy?: string;
+  clippingOKBy?: string;
+};
+
+export function resolveClipAccessMode(
+  policy?: DistributionClipPolicy | null,
+): ClipAccessMode {
+  const cp = policy?.clippingPolicy;
+  if (cp === "off") return "off";
+  if (cp === "mods") return "mods";
+  if (!cp || cp === "on" || cp === "everyone") {
+    const ok = policy?.clippingOKBy;
+    if (!ok || ok === "all") return "everyone";
+    if (ok === "followers") return "followers";
+    if (ok === "streamerFollows") return "streamerFollows";
+    if (ok === "mods") return "mods";
+    return "off";
+  }
+  return "off";
+}
+
+export function clipAccessModeToDistributionPolicy(mode: ClipAccessMode): {
+  clippingPolicy: ClippingPolicy;
+  clippingOKBy?: ClippingOKBy;
+} {
+  switch (mode) {
+    case "everyone":
+      return { clippingPolicy: "on", clippingOKBy: "all" };
+    case "followers":
+      return { clippingPolicy: "on", clippingOKBy: "followers" };
+    case "streamerFollows":
+      return { clippingPolicy: "on", clippingOKBy: "streamerFollows" };
+    case "mods":
+      return { clippingPolicy: "on", clippingOKBy: "mods" };
+    case "off":
+      return { clippingPolicy: "off" };
+  }
 }
 
 export type ClipErrorCode =
   | "ClipNotAllowed"
   | "ClipNotFound"
   | "ClipUnavailable"
+  | "RateLimitExceeded"
   | "AuthenticationRequired"
   | "Unknown";
 
@@ -48,6 +83,9 @@ export function mapClipHttpError(
   }
   if (status === 404) {
     return new ClipFetchError("ClipNotFound", status, bodyText);
+  }
+  if (status === 429) {
+    return new ClipFetchError("RateLimitExceeded", status, bodyText);
   }
   if (status === 503) {
     return new ClipFetchError("ClipUnavailable", status, bodyText);
@@ -88,9 +126,9 @@ export async function fetchClipBlob({
     throw mapClipHttpError(res.status, bodyText);
   }
 
-  const startMsHeader = res.headers.get("X-Clip-Start-Ms");
-  const startMs =
-    startMsHeader && /^\d+$/.test(startMsHeader) ? Number(startMsHeader) : null;
+  const startHeader = res.headers.get("X-Clip-Start");
+  const parsedStart = startHeader ? Date.parse(startHeader) : NaN;
+  const startMs = Number.isFinite(parsedStart) ? parsedStart : null;
 
   const contentLengthHeader = res.headers.get("Content-Length");
   const total =
@@ -201,7 +239,7 @@ export function triggerBlobDownload(blob: Blob, filename: string): void {
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  setTimeout(() => URL.revokeObjectURL(url), 15_000);
 }
 
 type CaptureStreamVideo = HTMLVideoElement & {
@@ -232,6 +270,11 @@ function pickRecorderMimeType(): string {
   }
   return "";
 }
+
+const mediaSourceNodes = new WeakMap<
+  HTMLVideoElement,
+  { ctx: AudioContext; source: MediaElementAudioSourceNode }
+>();
 
 export async function trimClipInBrowser({
   video,
@@ -265,10 +308,18 @@ export async function trimClipInBrowser({
   const prevTime = video.currentTime;
   const prevPaused = video.paused;
   let stream: MediaStream | null = null;
+  let audioDest: MediaStreamAudioDestinationNode | null = null;
+  let audioRouting: {
+    ctx: AudioContext;
+    source: MediaElementAudioSourceNode;
+  } | null = null;
 
   try {
     video.pause();
-    video.muted = true;
+    const hasAudioCtx = typeof AudioContext !== "undefined";
+    // Route audio through a disconnected MediaStreamDestination when available
+    // so Chromium keeps audio tracks in the recording without speaker output.
+    video.muted = !hasAudioCtx;
 
     if (signal?.aborted) {
       throw new DOMException("Aborted", "AbortError");
@@ -305,7 +356,28 @@ export async function trimClipInBrowser({
       throw new DOMException("Aborted", "AbortError");
     }
 
-    stream = capture();
+    const captured = capture();
+    if (hasAudioCtx) {
+      let existing = mediaSourceNodes.get(video);
+      if (!existing || existing.ctx.state === "closed") {
+        const ctx = new AudioContext();
+        existing = { ctx, source: ctx.createMediaElementSource(video) };
+        mediaSourceNodes.set(video, existing);
+      }
+      audioRouting = existing;
+      if (existing.ctx.state === "suspended") {
+        await existing.ctx.resume().catch(() => {});
+      }
+      audioDest = existing.ctx.createMediaStreamDestination();
+      existing.source.disconnect();
+      existing.source.connect(audioDest);
+      stream = new MediaStream([
+        ...captured.getVideoTracks(),
+        ...audioDest.stream.getAudioTracks(),
+      ]);
+    } else {
+      stream = captured;
+    }
     const recorder = mimeType
       ? new MediaRecorder(stream, { mimeType })
       : new MediaRecorder(stream);
@@ -365,6 +437,15 @@ export async function trimClipInBrowser({
       },
     );
   } finally {
+    if (audioRouting) {
+      try {
+        audioRouting.source.disconnect();
+        audioRouting.source.connect(audioRouting.ctx.destination);
+      } catch {
+        // ignore if element or context is already torn down
+      }
+    }
+    audioDest?.stream.getTracks().forEach((t) => t.stop());
     stream?.getTracks().forEach((t) => t.stop());
     video.muted = prevMuted;
     video.currentTime = prevTime;

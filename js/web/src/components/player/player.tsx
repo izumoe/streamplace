@@ -80,6 +80,8 @@ export type PlayerProps = {
   pdsAgent?: StreamplaceAgent | null;
   audioStems?: AudioStem[];
   clip?: PlayerClipControl;
+  /** Mute the player externally (e.g. while the clip preview dialog is open). */
+  forceMuted?: boolean;
 };
 
 /** One quality option shown in the player's settings menu. */
@@ -213,8 +215,10 @@ export function Player({
   pdsAgent,
   audioStems,
   clip,
+  forceMuted = false,
 }: PlayerProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const savedMutedBeforeForceRef = useRef<boolean | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const { fullscreen } = useFullscreen();
@@ -496,6 +500,20 @@ export function Player({
     };
   }, [bumpControls]);
 
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    if (forceMuted) {
+      if (savedMutedBeforeForceRef.current === null) {
+        savedMutedBeforeForceRef.current = video.muted;
+      }
+      video.muted = true;
+    } else if (savedMutedBeforeForceRef.current !== null) {
+      video.muted = savedMutedBeforeForceRef.current;
+      savedMutedBeforeForceRef.current = null;
+    }
+  }, [forceMuted]);
+
   const setQuality = useCallback(
     (index: number) => {
       backendRef.current?.setQuality(index);
@@ -568,7 +586,7 @@ export function Player({
           canvasRef={canvasRef}
           src={src}
           paused={moqPaused}
-          muted={moqMuted}
+          muted={forceMuted || moqMuted}
           volume={moqVolume}
           audioMix={audioMix}
           onAudioStemsChange={handleAudioStems}

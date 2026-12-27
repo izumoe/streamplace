@@ -48,9 +48,19 @@ func TestExtractDistributionPolicyAllowGenAiTraining(t *testing.T) {
 	require.Equal(t, int64(300), *policy.DeleteAfterSeconds)
 
 	policy = extractDistributionPolicy(manifestWithDistributionPolicy(map[string]any{
+		"clippingPolicy": "on",
+		"clippingOKBy":   "followers",
+	}), now)
+	require.NotNil(t, policy)
+	require.NotNil(t, policy.ClippingPolicy)
+	require.Equal(t, "on", *policy.ClippingPolicy)
+	require.NotNil(t, policy.ClippingOKBy)
+	require.Equal(t, "followers", *policy.ClippingOKBy)
+
+	policy = extractDistributionPolicy(manifestWithDistributionPolicy(map[string]any{
 		"allowedBroadcasters": []string{"*"},
 	}), now)
-	require.Nil(t, policy, "a policy with neither deleteAfter nor allowGenAiTraining stays nil")
+	require.Nil(t, policy, "a policy with no segment-level fields stays nil")
 }
 
 // The minted place.stream.segment record carries allowGenAiTraining even when

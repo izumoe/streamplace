@@ -121,11 +121,6 @@
           "type": "ref",
           "description": "The number of viewers watching this livestream. Use when you can't reasonably use #viewerCount directly.",
           "ref": "#viewerCount"
-        },
-        "clipPolicy": {
-          "type": "string",
-          "knownValues": ["off", "following", "streamerFollows", "on"],
-          "description": "Streamer's clip policy on this node, if configured."
         }
       }
     },

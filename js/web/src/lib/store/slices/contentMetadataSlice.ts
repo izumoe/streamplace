@@ -20,6 +20,8 @@ export interface ContentMetadataSlice {
     distributionPolicy?: {
       deleteAfter?: number;
       allowedBroadcasters?: string[];
+      clippingPolicy?: string;
+      clippingOKBy?: string;
     };
     contentRights?: {
       creator?: string;
@@ -35,6 +37,8 @@ export interface ContentMetadataSlice {
     distributionPolicy?: {
       deleteAfter?: number;
       allowedBroadcasters?: string[];
+      clippingPolicy?: string;
+      clippingOKBy?: string;
     };
     contentRights?: {
       creator?: string;
@@ -87,7 +91,8 @@ export const createContentMetadataSlice: StateCreator<
         }),
         ...((distributionPolicy.deleteAfter !== undefined ||
           (distributionPolicy.allowedBroadcasters &&
-            distributionPolicy.allowedBroadcasters.length > 0)) && {
+            distributionPolicy.allowedBroadcasters.length > 0) ||
+          distributionPolicy.clippingPolicy !== undefined) && {
           distributionPolicy: {
             ...(distributionPolicy.deleteAfter !== undefined && {
               deleteAfter: distributionPolicy.deleteAfter,
@@ -95,6 +100,13 @@ export const createContentMetadataSlice: StateCreator<
             ...(distributionPolicy.allowedBroadcasters && {
               allowedBroadcasters: distributionPolicy.allowedBroadcasters,
             }),
+            ...(distributionPolicy.clippingPolicy !== undefined && {
+              clippingPolicy: distributionPolicy.clippingPolicy,
+            }),
+            ...(distributionPolicy.clippingPolicy !== "off" &&
+              distributionPolicy.clippingOKBy !== undefined && {
+                clippingOKBy: distributionPolicy.clippingOKBy,
+              }),
           },
         }),
         ...(contentRights &&
@@ -179,13 +191,34 @@ export const createContentMetadataSlice: StateCreator<
       }
 
       if (distributionPolicy !== undefined) {
-        const { deleteAfter, allowedBroadcasters } = distributionPolicy;
+        const {
+          deleteAfter,
+          allowedBroadcasters,
+          clippingPolicy,
+          clippingOKBy,
+        } = distributionPolicy;
         const existingPolicy = existingRecord?.distributionPolicy as
-          { allowGenAiTraining?: boolean } | undefined;
+          | {
+              allowGenAiTraining?: boolean;
+              clippingPolicy?: string;
+              clippingOKBy?: string;
+            }
+          | undefined;
+        const nextClippingPolicy =
+          clippingPolicy !== undefined
+            ? clippingPolicy
+            : existingPolicy?.clippingPolicy;
+        const nextClippingOKBy =
+          clippingPolicy !== undefined
+            ? clippingPolicy !== "off"
+              ? clippingOKBy
+              : undefined
+            : existingPolicy?.clippingOKBy;
         if (
           deleteAfter !== undefined ||
           allowedBroadcasters?.length ||
-          existingPolicy?.allowGenAiTraining !== undefined
+          existingPolicy?.allowGenAiTraining !== undefined ||
+          nextClippingPolicy !== undefined
         ) {
           metadataRecord.distributionPolicy = {
             ...(deleteAfter !== undefined && { deleteAfter }),
@@ -193,6 +226,13 @@ export const createContentMetadataSlice: StateCreator<
             ...(existingPolicy?.allowGenAiTraining !== undefined && {
               allowGenAiTraining: existingPolicy.allowGenAiTraining,
             }),
+            ...(nextClippingPolicy !== undefined && {
+              clippingPolicy: nextClippingPolicy,
+            }),
+            ...(nextClippingPolicy !== "off" &&
+              nextClippingOKBy !== undefined && {
+                clippingOKBy: nextClippingOKBy,
+              }),
           };
         } else {
           delete metadataRecord.distributionPolicy;

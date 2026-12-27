@@ -584,8 +584,13 @@ func (atsync *ATProtoSynchronizer) handleIndexedOps(ctx context.Context, evt *in
 				if err := atsync.Model.DeleteServerSettings(ctx, rkey.String(), evt.Repo); err != nil {
 					log.Error(ctx, "failed to delete server settings", "err", err)
 					complete = false
-				} else {
-					atsync.republishLivestreamClipPolicy(ctx, rkey.String(), evt.Repo, nil)
+				}
+			}
+
+			if collection.String() == constants.PLACE_STREAM_DEFAULT_METADATA {
+				if err := atsync.Model.DeleteMetadataConfiguration(ctx, evt.Repo); err != nil {
+					log.Error(ctx, "failed to delete metadata configuration", "err", err)
+					complete = false
 				}
 			}
 

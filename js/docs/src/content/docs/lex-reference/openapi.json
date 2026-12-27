@@ -8780,10 +8780,6 @@
           "viewerCount": {
             "$ref": "#/components/schemas/place.stream.livestream_viewerCount",
             "description": "The number of viewers watching this livestream. Use when you can't reasonably use #viewerCount directly."
-          },
-          "clipPolicy": {
-            "type": "string",
-            "description": "Streamer's clip policy on this node, if configured."
           }
         },
         "required": ["uri", "cid", "author", "record", "indexedAt"]

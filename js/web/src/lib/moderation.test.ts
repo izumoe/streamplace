@@ -166,6 +166,7 @@ describe("moderationPermissionsFor", () => {
       canHide: true,
       canPin: true,
       canManageLivestream: true,
+      canClip: true,
       isOwner: true,
     });
   });
@@ -177,6 +178,7 @@ describe("moderationPermissionsFor", () => {
       canHide: false,
       canPin: false,
       canManageLivestream: false,
+      canClip: false,
       isOwner: false,
     });
   });
@@ -199,8 +201,20 @@ describe("moderationPermissionsFor", () => {
       canHide: false,
       canPin: true,
       canManageLivestream: false,
+      canClip: false,
       isOwner: false,
     });
+  });
+
+  it("grants canClip to moderators with the clip permission", () => {
+    const records = [
+      permissionRecord({
+        permissions: ["clip"],
+      }) as ModerationPermissionRecord,
+    ];
+    const perms = moderationPermissionsFor(records, MODERATOR, STREAMER);
+    expect(perms.canClip).toBe(true);
+    expect(perms.canBan).toBe(false);
   });
 
   it("merges permissions across multiple delegation records", () => {

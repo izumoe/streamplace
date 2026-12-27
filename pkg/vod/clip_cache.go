@@ -29,11 +29,13 @@ type clipCacheEntry struct {
 	removed   bool
 }
 
-func (e *clipCacheEntry) releaseLocked() {
+func (e *clipCacheEntry) releaseLocked() bool {
 	e.refs--
 	if e.refs == 0 && e.removed {
 		_ = os.Remove(e.path)
+		return true
 	}
+	return false
 }
 
 // ClipCache holds recent RAM-sourced clip snapshots on disk with TTL, size
@@ -135,6 +137,10 @@ func (cc *ClipCache) Save(did string, c *Clip) error {
 		return nil
 	}
 	cc.evictForLocked(total + cc.inFlightBytes)
+	if cc.totalBytes+cc.inFlightBytes+total > cc.maxBytes {
+		cc.mu.Unlock()
+		return nil
+	}
 	cc.inFlightBytes += total
 	cc.mu.Unlock()
 
@@ -182,7 +188,7 @@ func (cc *ClipCache) Save(did string, c *Clip) error {
 		segments:  segs,
 	})
 	cc.totalBytes += total
-	cc.evictForLocked(cc.inFlightBytes)
+	cc.evictOlderLocked(cc.inFlightBytes)
 	return nil
 }
 
@@ -233,7 +239,9 @@ func (cc *ClipCache) parts(did string, fromMs, toMs int64, seen map[int64]bool) 
 			cc.mu.Lock()
 			defer cc.mu.Unlock()
 			for _, entry := range pinned {
-				entry.releaseLocked()
+				if entry.releaseLocked() {
+					cc.totalBytes -= entry.size
+				}
 			}
 		})
 	}
@@ -257,13 +265,21 @@ func (cc *ClipCache) evictForLocked(pending int64) {
 	}
 }
 
+func (cc *ClipCache) evictOlderLocked(pending int64) {
+	for cc.totalBytes+pending > cc.maxBytes && len(cc.entries) > 1 {
+		oldest := cc.entries[0]
+		cc.entries = cc.entries[1:]
+		cc.markRemovedLocked(oldest)
+	}
+}
+
 func (cc *ClipCache) markRemovedLocked(entry *clipCacheEntry) {
 	if entry.removed {
 		return
 	}
 	entry.removed = true
-	cc.totalBytes -= entry.size
 	if entry.refs == 0 {
+		cc.totalBytes -= entry.size
 		_ = os.Remove(entry.path)
 	}
 }

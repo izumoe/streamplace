@@ -42,7 +42,7 @@ afterEach(async () => {
 });
 
 describe("ClipDialog", () => {
-  it("uses X-Clip-Start-Ms for trim requests on streams shorter than 2 minutes", async () => {
+  it("uses X-Clip-Start for trim requests on streams shorter than 2 minutes", async () => {
     const serverStartMs = Date.parse("2026-12-26T12:01:20.000Z");
     let resolveTrim!: (res: Response) => void;
     const fetchHandler = vi
@@ -53,7 +53,7 @@ describe("ClipDialog", () => {
           headers: {
             "Content-Type": "video/mp4",
             "Content-Length": "4",
-            "X-Clip-Start-Ms": String(serverStartMs),
+            "X-Clip-Start": new Date(serverStartMs).toISOString(),
           },
         }),
       )
@@ -129,5 +129,87 @@ describe("ClipDialog", () => {
     await act(async () => {
       resolveTrim(new Response(new Uint8Array([5]), { status: 200 }));
     });
+  });
+
+  it("does not restart capture on agent prop change or mark server expired on short 404", async () => {
+    const fetchHandler = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(new Uint8Array([1, 2, 3, 4]), {
+          status: 200,
+          headers: {
+            "Content-Type": "video/mp4",
+            "Content-Length": "4",
+          },
+        }),
+      )
+      .mockResolvedValueOnce(new Response("ClipNotFound", { status: 404 }));
+
+    await act(async () => {
+      root.render(
+        <ClipDialog
+          open
+          onOpenChange={() => {}}
+          streamer="did:plc:alice"
+          handle="alice.example"
+          agent={{ fetchHandler } as never}
+        />,
+      );
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Updating agent reference while open must not re-fetch the initial 2m clip.
+    await act(async () => {
+      root.render(
+        <ClipDialog
+          open
+          onOpenChange={() => {}}
+          streamer="did:plc:alice"
+          handle="alice.example"
+          agent={{ fetchHandler: vi.fn(fetchHandler) } as never}
+        />,
+      );
+    });
+    expect(fetchHandler).toHaveBeenCalledTimes(1);
+
+    const video = container.querySelector("video")!;
+    Object.defineProperty(video, "duration", { value: 40 });
+    vi.spyOn(video, "play").mockResolvedValue(undefined);
+    await act(async () => {
+      video.dispatchEvent(new Event("loadedmetadata"));
+    });
+
+    // Shrink trim range below 10s using slider ArrowRight x35 -> [35, 40] (5s span).
+    const startSlider = container.querySelector<HTMLButtonElement>(
+      '[role="slider"][aria-label="clip-range-start"]',
+    )!;
+    for (let i = 0; i < 7; i++) {
+      await act(async () => {
+        startSlider.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "ArrowRight",
+            shiftKey: true,
+            bubbles: true,
+          }),
+        );
+      });
+    }
+
+    const downloadBtn = Array.from(container.querySelectorAll("button")).find(
+      (b) => b.textContent?.includes("clip-download-trimmed"),
+    )!;
+    await act(async () => {
+      downloadBtn.click();
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(container.textContent).toContain("clip-error-not-found");
+    expect(container.textContent).not.toContain("clip-server-window-expired");
   });
 });

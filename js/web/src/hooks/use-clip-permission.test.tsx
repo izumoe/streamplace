@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { DistributionClipPolicy } from "../lib/clip";
 import { useStore } from "../lib/store";
 import { useClipPermission, type ClipPermission } from "./use-clip-permission";
 
@@ -31,8 +32,9 @@ function makeWrapper() {
 
 async function renderHook(args: {
   streamerDid?: string;
-  clipPolicy?: string;
+  distributionPolicy?: DistributionClipPolicy;
   isStreamer: boolean;
+  canModClip?: boolean;
 }): Promise<ClipPermission> {
   let latest!: ClipPermission;
   function Probe() {
@@ -78,7 +80,7 @@ describe("useClipPermission", () => {
     useStore.setState({ clipsEnabled: false });
     const perm = await renderHook({
       streamerDid: "did:plc:streamer",
-      clipPolicy: "on",
+      distributionPolicy: { clippingPolicy: "on", clippingOKBy: "all" },
       isStreamer: true,
     });
     expect(perm).toMatchObject({
@@ -90,13 +92,33 @@ describe("useClipPermission", () => {
   it("always allows the streamer when node enables clips", async () => {
     const perm = await renderHook({
       streamerDid: "did:plc:streamer",
-      clipPolicy: "off",
+      distributionPolicy: { clippingPolicy: "off" },
       isStreamer: true,
     });
     expect(perm).toMatchObject({ allowed: true, reasonKey: null });
   });
 
-  it("defaults unset policy to on and prompts login when logged out", async () => {
+  it("prompts streamer to sign in on off policy when oauthSession issuer origin mismatches", async () => {
+    useStore.setState({
+      url: "https://node-b.example",
+      oauthSession: {
+        did: "did:plc:streamer",
+        serverMetadata: { issuer: "https://node-a.example" },
+      } as never,
+    });
+    const perm = await renderHook({
+      streamerDid: "did:plc:streamer",
+      distributionPolicy: { clippingPolicy: "off" },
+      isStreamer: true,
+    });
+    expect(perm).toMatchObject({
+      allowed: true,
+      needsLogin: true,
+      reasonKey: null,
+    });
+  });
+
+  it("defaults unset policy to everyone and prompts login when logged out", async () => {
     sessionState.did = null;
     const perm = await renderHook({
       streamerDid: "did:plc:streamer",
@@ -119,7 +141,7 @@ describe("useClipPermission", () => {
     });
     const perm = await renderHook({
       streamerDid: "did:plc:streamer",
-      clipPolicy: "on",
+      distributionPolicy: { clippingPolicy: "on", clippingOKBy: "all" },
       isStreamer: false,
     });
     expect(perm).toMatchObject({
@@ -132,7 +154,7 @@ describe("useClipPermission", () => {
   it("blocks non-streamers when policy is off", async () => {
     const perm = await renderHook({
       streamerDid: "did:plc:streamer",
-      clipPolicy: "off",
+      distributionPolicy: { clippingPolicy: "off" },
       isStreamer: false,
     });
     expect(perm).toMatchObject({
@@ -141,7 +163,28 @@ describe("useClipPermission", () => {
     });
   });
 
-  it("checks viewer->streamer follow when policy is following", async () => {
+  it("restricts mods policy to moderators with the clip permission", async () => {
+    const denied = await renderHook({
+      streamerDid: "did:plc:streamer",
+      distributionPolicy: { clippingPolicy: "on", clippingOKBy: "mods" },
+      isStreamer: false,
+      canModClip: false,
+    });
+    expect(denied).toMatchObject({
+      allowed: false,
+      reasonKey: "clip-restricted-mods",
+    });
+
+    const allowed = await renderHook({
+      streamerDid: "did:plc:streamer",
+      distributionPolicy: { clippingPolicy: "on", clippingOKBy: "mods" },
+      isStreamer: false,
+      canModClip: true,
+    });
+    expect(allowed).toMatchObject({ allowed: true, reasonKey: null });
+  });
+
+  it("checks viewer->streamer follow when clippingOKBy is followers", async () => {
     const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
       new Response(JSON.stringify({ follow: { uri: "at://follow" } }), {
         status: 200,
@@ -149,7 +192,10 @@ describe("useClipPermission", () => {
     );
     const perm = await renderHook({
       streamerDid: "did:plc:streamer",
-      clipPolicy: "following",
+      distributionPolicy: {
+        clippingPolicy: "on",
+        clippingOKBy: "followers",
+      },
       isStreamer: false,
     });
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -159,13 +205,16 @@ describe("useClipPermission", () => {
     expect(perm).toMatchObject({ allowed: true, reasonKey: null });
   });
 
-  it("checks streamer->viewer follow when policy is streamerFollows", async () => {
+  it("checks streamer->viewer follow when clippingOKBy is streamerFollows", async () => {
     const fetchMock = vi
       .spyOn(globalThis, "fetch")
       .mockResolvedValue(new Response(JSON.stringify({}), { status: 200 }));
     const perm = await renderHook({
       streamerDid: "did:plc:streamer",
-      clipPolicy: "streamerFollows",
+      distributionPolicy: {
+        clippingPolicy: "on",
+        clippingOKBy: "streamerFollows",
+      },
       isStreamer: false,
     });
     expect(fetchMock).toHaveBeenCalledTimes(1);

@@ -573,14 +573,3 @@ branding-legal-link = Legal link
 branding-link-label-number = { $kind } { $number } label
 branding-link-url-number = { $kind } { $number } URL
 branding-remove-link-number = Remove { $kind } { $number }
-
-clip-policy-title = Who can clip your streams on { $host }
-clip-policy-description = Control who is allowed to download clips from your livestream. You can always clip your own stream unless clipping is disabled by the node.
-clip-policy-off = Off
-clip-policy-off-desc = Only you can clip your stream.
-clip-policy-following = Followers
-clip-policy-following-desc = People who follow you can clip.
-clip-policy-streamer-follows = People you follow
-clip-policy-streamer-follows-desc = Only accounts you follow can clip.
-clip-policy-on = Everyone
-clip-policy-on-desc = Any signed-in viewer can clip.

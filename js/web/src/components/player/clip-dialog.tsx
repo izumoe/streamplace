@@ -39,6 +39,7 @@ const CLIP_ERROR_KEYS: Record<ClipErrorCode, string> = {
   ClipNotAllowed: "clip-error-not-allowed",
   ClipNotFound: "clip-error-not-found",
   ClipUnavailable: "clip-error-unavailable",
+  RateLimitExceeded: "clip-error-rate-limited",
   AuthenticationRequired: "clip-login-required",
   Unknown: "clip-error-generic",
 };
@@ -85,10 +86,16 @@ export default function ClipDialog({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const trimAbortRef = useRef<AbortController | null>(null);
+  const agentRef = useRef(agent);
+  const streamerRef = useRef(streamer);
+  agentRef.current = agent;
+  streamerRef.current = streamer;
   const browserTrimSupported = supportsBrowserTrim();
 
   const startCapture = useCallback(() => {
-    if (!agent) {
+    const activeAgent = agentRef.current;
+    const activeStreamer = streamerRef.current;
+    if (!activeAgent) {
       setErrorKey("clip-login-required");
       setPhase("error");
       return;
@@ -112,8 +119,8 @@ export default function ClipDialog({
     setObjectUrl(null);
 
     void fetchClipBlob({
-      agent,
-      streamer,
+      agent: activeAgent,
+      streamer: activeStreamer,
       start,
       end: anchor,
       signal: ac.signal,
@@ -145,7 +152,7 @@ export default function ClipDialog({
         );
         setPhase("error");
       });
-  }, [agent, streamer]);
+  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -200,12 +207,23 @@ export default function ClipDialog({
     if (v.currentTime >= trimEnd) {
       v.currentTime = trimStart;
       setCurrentTime(trimStart);
+      if (playing && v.paused) {
+        void v.play().catch(() => setPlaying(false));
+      }
       return;
     }
     setCurrentTime(v.currentTime);
   };
 
-  const togglePlay = () => {
+  const handleEnded = () => {
+    const v = videoRef.current;
+    if (!v || isTrimming) return;
+    v.currentTime = trimStart;
+    setCurrentTime(trimStart);
+    void v.play().catch(() => setPlaying(false));
+  };
+
+  const togglePlay = useCallback(() => {
     if (isTrimming) return;
     const v = videoRef.current;
     if (!v) return;
@@ -213,13 +231,27 @@ export default function ClipDialog({
       if (v.currentTime < trimStart || v.currentTime >= trimEnd) {
         v.currentTime = trimStart;
       }
-      void v.play().catch(() => {});
-      setPlaying(true);
+      void v.play().catch(() => setPlaying(false));
     } else {
       v.pause();
-      setPlaying(false);
     }
-  };
+  }, [isTrimming, trimStart, trimEnd]);
+
+  useEffect(() => {
+    if (!open || phase !== "ready") return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.repeat || e.code !== "Space" || e.metaKey || e.ctrlKey || e.altKey)
+        return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('button, input, textarea, select, [role="slider"]')) {
+        return;
+      }
+      e.preventDefault();
+      togglePlay();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, phase, togglePlay]);
 
   const handleScrub = (time: number) => {
     if (isTrimming) return;
@@ -297,9 +329,16 @@ export default function ClipDialog({
     } catch (err) {
       if (ac.signal.aborted) return;
       if (err instanceof ClipFetchError && err.code === "ClipNotFound") {
-        setServerExpired(true);
-        setServerSecondsLeft(0);
-        setInlineError(t("clip-server-window-expired"));
+        // Short ranges can miss all segment boundaries without the window being expired.
+        if (selectedSpan >= 10) {
+          setServerExpired(true);
+          setServerSecondsLeft(0);
+          setInlineError(t("clip-server-window-expired"));
+        } else {
+          setInlineError(t("clip-error-not-found"));
+        }
+      } else if (err instanceof ClipFetchError) {
+        setInlineError(t(CLIP_ERROR_KEYS[err.code]));
       } else {
         setInlineError(t("clip-error-generic"));
       }
@@ -364,6 +403,9 @@ export default function ClipDialog({
                 playsInline
                 onLoadedMetadata={handleLoadedMetadata}
                 onTimeUpdate={handleTimeUpdate}
+                onEnded={handleEnded}
+                onPlay={() => setPlaying(true)}
+                onPause={() => setPlaying(false)}
                 onClick={togglePlay}
                 className={cn(
                   "h-full w-full object-contain",
@@ -387,8 +429,9 @@ export default function ClipDialog({
                   </button>
                   <button
                     type="button"
+                    disabled={isTrimming}
                     onClick={() => setMuted((m) => !m)}
-                    className="flex size-8 items-center justify-center rounded-md text-white hover:bg-white/15"
+                    className="flex size-8 items-center justify-center rounded-md text-white hover:bg-white/15 disabled:opacity-40"
                     aria-label={muted ? t("unmute") : t("mute")}
                   >
                     {muted ? (

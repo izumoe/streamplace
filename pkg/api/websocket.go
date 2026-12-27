@@ -347,7 +347,7 @@ func (a *StreamplaceAPI) HandleWebsocket(ctx context.Context) httprouter.Handle 
 				log.Error(ctx, "could not marshal livestream", "error", err)
 				return
 			}
-			a.ATSync.DecorateLivestreamView(ctx, lsv)
+			a.ATSync.DecorateAuthorProfile(ctx, &lsv.Author)
 			initialBurst <- lsv
 		}()
 

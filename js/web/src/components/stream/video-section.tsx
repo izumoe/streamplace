@@ -12,7 +12,11 @@ import { useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 import { Player } from "../../components/player/player";
 import { useFullscreen } from "../../contexts/fullscreen-context";
-import { useClipPermission } from "../../hooks/use-clip-permission";
+import { useCanModerate } from "../../hooks/use-can-moderate";
+import {
+  useClipPermission,
+  type ClipPermission,
+} from "../../hooks/use-clip-permission";
 import type { Liveness } from "../../hooks/use-liveness-state";
 import { captureError } from "../../lib/log";
 import { useStore as useAppStore } from "../../lib/store";
@@ -95,13 +99,20 @@ export function VideoSection({
   const targetDid = state.livestream?.author.did ?? state.profile?.did ?? did;
   // Stream URLs can use a handle, so compare against the resolved author DID.
   const isStreamer = !!viewerDid && viewerDid === targetDid;
-  const clipPolicy = state.livestream?.clipPolicy;
+  const distributionPolicy = state.segment?.distributionPolicy;
+  const modPerms = useCanModerate(store);
+  const clipPermission = useClipPermission({
+    streamerDid: targetDid,
+    distributionPolicy,
+    isStreamer,
+    canModClip: modPerms.canClip,
+  });
 
   return (
     <VideoSectionInner
       user={user}
       did={targetDid}
-      clipPolicy={clipPolicy}
+      clipPermission={clipPermission}
       audioStems={audioStems(state.segment?.audio ?? [])}
       liveness={liveness}
       segment={state.segment?.video?.at(0) ?? null}
@@ -130,7 +141,7 @@ export function VideoSection({
 export function VideoSectionInner({
   user,
   did,
-  clipPolicy,
+  clipPermission,
   audioStems,
   liveness,
   segment,
@@ -153,7 +164,7 @@ export function VideoSectionInner({
 }: {
   user: string;
   did?: string;
-  clipPolicy?: string;
+  clipPermission?: ClipPermission;
   audioStems?: AudioStem[];
   liveness: Liveness;
   segment: Segment;
@@ -179,13 +190,8 @@ export function VideoSectionInner({
   const { theatre } = useFullscreen();
   const openLoginModal = useAppStore((s) => s.openLoginModal);
   const [clipOpen, setClipOpen] = useState(false);
-  const clipPermission = useClipPermission({
-    streamerDid: did,
-    clipPolicy,
-    isStreamer,
-  });
   const clipProp =
-    mode === "live"
+    mode === "live" && clipPermission
       ? {
           allowed: clipPermission.allowed,
           tooltip: clipPermission.reasonKey
@@ -257,6 +263,7 @@ export function VideoSectionInner({
                 showDanmu={showDanmu}
                 onShowDanmuChange={onShowDanmuChange}
                 clip={clipProp}
+                forceMuted={clipOpen}
                 onError={(message) => captureError(message, { user, mode })}
                 overlay={
                   <>

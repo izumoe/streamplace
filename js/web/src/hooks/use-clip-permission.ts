@@ -1,7 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
+import {
+  resolveClipAccessMode,
+  type DistributionClipPolicy,
+} from "../lib/clip";
 import { useSession } from "../lib/session";
 import { useStore } from "../lib/store";
 import { useOAuthSession, useStreamplaceUrl } from "../lib/store/hooks";
+import { originMatchesNode } from "../lib/streamplace-url";
 import { fetchFollowingUser, useFollow } from "./use-follow";
 
 export type ClipPermission = {
@@ -10,6 +15,7 @@ export type ClipPermission = {
   reasonKey:
     | "clip-disabled-node"
     | "clip-disabled-streamer"
+    | "clip-restricted-mods"
     | "clip-restricted-followers"
     | "clip-restricted-streamer-follows"
     | null;
@@ -33,40 +39,22 @@ function deny(
   return { allowed: false, needsLogin: false, reasonKey };
 }
 
-function originMatchesNode(
-  nodeUrl: string,
-  issuerUrl: string | undefined,
-): boolean {
-  if (!issuerUrl) return false;
-  try {
-    const node = new URL(nodeUrl);
-    const issuer = new URL(issuerUrl);
-    if (node.protocol === "http:" && node.hostname === "localhost") {
-      node.hostname = "127.0.0.1";
-    }
-    if (issuer.protocol === "http:" && issuer.hostname === "localhost") {
-      issuer.hostname = "127.0.0.1";
-    }
-    return node.origin === issuer.origin;
-  } catch {
-    return false;
-  }
-}
-
 export function useClipPermission({
   streamerDid,
-  clipPolicy,
+  distributionPolicy,
   isStreamer,
+  canModClip = false,
 }: {
   streamerDid?: string;
-  clipPolicy?: string;
+  distributionPolicy?: DistributionClipPolicy | null;
   isStreamer: boolean;
+  canModClip?: boolean;
 }): ClipPermission {
   const clipsEnabled = useStore((s) => s.clipsEnabled);
   const { did: viewerDid } = useSession();
   const oauthSession = useOAuthSession();
   const nodeUrl = useStreamplaceUrl();
-  const policy = clipPolicy || "on";
+  const mode = resolveClipAccessMode(distributionPolicy);
 
   const hasMatchingSession =
     Boolean(viewerDid) &&
@@ -74,16 +62,21 @@ export function useClipPermission({
       originMatchesNode(nodeUrl, oauthSession.serverMetadata?.issuer));
 
   const canCheckFollow =
-    clipsEnabled && !isStreamer && hasMatchingSession && Boolean(streamerDid);
+    clipsEnabled &&
+    !isStreamer &&
+    !canModClip &&
+    hasMatchingSession &&
+    Boolean(streamerDid);
 
   const viewerFollow = useFollow(
-    canCheckFollow && policy === "following" ? streamerDid : undefined,
+    canCheckFollow && mode === "followers" ? streamerDid : undefined,
   );
 
   const streamerFollowQuery = useQuery({
     queryKey: ["clip-follow", nodeUrl, viewerDid, streamerDid],
-    enabled: canCheckFollow && policy === "streamerFollows",
-    staleTime: 30_000,
+    enabled: canCheckFollow && mode === "streamerFollows",
+    staleTime: 5 * 60_000,
+    refetchOnWindowFocus: false,
     queryFn: ({ signal }) =>
       fetchFollowingUser(nodeUrl, streamerDid!, viewerDid!, signal).then(
         Boolean,
@@ -91,14 +84,15 @@ export function useClipPermission({
   });
 
   if (!clipsEnabled) return deny("clip-disabled-node");
-  if (isStreamer && hasMatchingSession) return ALLOW;
-  if (policy === "off") return deny("clip-disabled-streamer");
+  if (isStreamer) return hasMatchingSession ? ALLOW : LOGIN_REQUIRED;
+  if (mode === "off") return deny("clip-disabled-streamer");
   if (!hasMatchingSession) return LOGIN_REQUIRED;
-  if (policy === "on") return ALLOW;
-  if (policy === "following") {
+  if (mode === "everyone" || canModClip) return ALLOW;
+  if (mode === "mods") return deny("clip-restricted-mods");
+  if (mode === "followers") {
     return viewerFollow.following ? ALLOW : deny("clip-restricted-followers");
   }
-  if (policy === "streamerFollows") {
+  if (mode === "streamerFollows") {
     return streamerFollowQuery.data
       ? ALLOW
       : deny("clip-restricted-streamer-follows");

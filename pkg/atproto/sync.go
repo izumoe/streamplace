@@ -446,8 +446,6 @@ func (atsync *ATProtoSynchronizer) handleCreateUpdate(ctx context.Context, userD
 		err = atsync.Model.UpdateServerSettings(ctx, settings)
 		if err != nil {
 			log.Error(ctx, "failed to create server settings", "err", err)
-		} else if !isFirstSync {
-			atsync.republishLivestreamClipPolicy(ctx, rkey.String(), userDID, rec.ClipPolicy)
 		}
 
 	case *appbsky.FeedPost:
@@ -613,7 +611,7 @@ func (atsync *ATProtoSynchronizer) handleCreateUpdate(ctx context.Context, userD
 		if err != nil {
 			return fmt.Errorf("failed to convert livestream to bsky post view: %w", err)
 		}
-		atsync.DecorateLivestreamView(ctx, lsv)
+		atsync.DecorateAuthorProfile(ctx, &lsv.Author)
 		go atsync.Bus.Publish(userDID, lsv)
 
 		if !isFirstSync {

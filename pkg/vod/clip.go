@@ -206,26 +206,62 @@ func (c *Clip) WriteMP4(ctx context.Context, w io.Writer) error {
 	return c.WriteSegments(ctx, w)
 }
 
+type lazyFileSectionReader struct {
+	path      string
+	off       int64
+	remaining int64
+	f         *os.File
+}
+
+func (r *lazyFileSectionReader) Read(p []byte) (int, error) {
+	if r.remaining <= 0 {
+		_ = r.Close()
+		return 0, io.EOF
+	}
+	if r.f == nil {
+		f, err := os.Open(r.path)
+		if err != nil {
+			return 0, fmt.Errorf("open cached clip %s: %w", r.path, err)
+		}
+		if r.off > 0 {
+			if _, err := f.Seek(r.off, io.SeekStart); err != nil {
+				_ = f.Close()
+				return 0, fmt.Errorf("seek cached clip %s: %w", r.path, err)
+			}
+		}
+		r.f = f
+	}
+	if int64(len(p)) > r.remaining {
+		p = p[:r.remaining]
+	}
+	n, err := r.f.Read(p)
+	r.remaining -= int64(n)
+	if err != nil || r.remaining <= 0 {
+		_ = r.Close()
+	}
+	return n, err
+}
+
+func (r *lazyFileSectionReader) Close() error {
+	if r.f == nil {
+		return nil
+	}
+	err := r.f.Close()
+	r.f = nil
+	return err
+}
+
 // open returns a reader over the clip's segment bytes, in order, and a func
 // closing the recordings it opened.
 func (c *Clip) open(ctx context.Context) (io.Reader, func(), error) {
 	readers := make([]io.Reader, 0, len(c.parts))
 	var closers []io.Closer
 	opened := map[string]blob.Reader{}
-	openedFiles := map[string]*os.File{}
 	for _, p := range c.parts {
 		if p.filePath != "" {
-			f, ok := openedFiles[p.filePath]
-			if !ok {
-				var err error
-				if f, err = os.Open(p.filePath); err != nil {
-					closeAll(closers)
-					return nil, nil, fmt.Errorf("open cached clip %s: %w", p.filePath, err)
-				}
-				openedFiles[p.filePath] = f
-				closers = append(closers, f)
-			}
-			readers = append(readers, io.NewSectionReader(f, p.off, p.size))
+			r := &lazyFileSectionReader{path: p.filePath, off: p.off, remaining: p.size}
+			readers = append(readers, r)
+			closers = append(closers, r)
 			continue
 		}
 		if p.key == "" {

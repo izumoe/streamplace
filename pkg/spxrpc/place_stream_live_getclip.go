@@ -12,6 +12,7 @@ import (
 	"golang.org/x/time/rate"
 
 	"stream.place/streamplace/pkg/log"
+	"stream.place/streamplace/pkg/moderation"
 	"stream.place/streamplace/pkg/vod"
 )
 
@@ -25,13 +26,6 @@ func (s *Server) handlePlaceStreamLiveGetClip(ctx context.Context, end string, s
 // segments starting in [start, end], as a flat MP4. Any signed-in caller may
 // clip — an OAuth session, or a service-auth token bound to this method, which
 // is how a third-party app holding the rpc scope calls it through its PDS.
-func (s *Server) broadcasterHost() string {
-	if s.cli == nil {
-		return ""
-	}
-	return s.cli.BroadcasterHost
-}
-
 func (s *Server) canClip(ctx context.Context, callerDID, streamerDID string) (bool, error) {
 	if s.cli != nil && s.cli.DisableClips {
 		return false, nil
@@ -39,31 +33,54 @@ func (s *Server) canClip(ctx context.Context, callerDID, streamerDID string) (bo
 	if callerDID == streamerDID {
 		return true, nil
 	}
-	settings, err := s.model.GetServerSettings(ctx, s.broadcasterHost(), streamerDID)
+	meta, err := s.model.GetMetadataConfiguration(ctx, streamerDID)
 	if err != nil {
 		return false, err
 	}
 	policy := "on"
-	if settings != nil {
-		rec, err := settings.ToStreamplaceServerSettings()
+	okBy := "all"
+	if meta != nil {
+		rec, err := meta.ToStreamplaceMetadataConfiguration()
 		if err != nil {
 			return false, err
 		}
-		if rec.ClipPolicy != nil && *rec.ClipPolicy != "" {
-			policy = *rec.ClipPolicy
+		if rec.DistributionPolicy != nil {
+			if rec.DistributionPolicy.ClippingPolicy != nil && *rec.DistributionPolicy.ClippingPolicy != "" {
+				policy = *rec.DistributionPolicy.ClippingPolicy
+			}
+			if rec.DistributionPolicy.ClippingOKBy != nil && *rec.DistributionPolicy.ClippingOKBy != "" {
+				okBy = *rec.DistributionPolicy.ClippingOKBy
+			}
 		}
 	}
 	switch policy {
-	case "on":
-		return true, nil
 	case "off":
 		return false, nil
-	case "following":
-		follow, err := s.model.GetUserFollowingUser(ctx, callerDID, streamerDID)
-		return follow != nil, err
-	case "streamerFollows":
-		follow, err := s.model.GetUserFollowingUser(ctx, streamerDID, callerDID)
-		return follow != nil, err
+	case "mods":
+		return moderation.NewPermissionChecker(s.model).HasPermission(ctx, callerDID, streamerDID, moderation.PermissionClip)
+	case "on", "everyone":
+		if okBy == "all" {
+			return true, nil
+		}
+		hasPerm, err := moderation.NewPermissionChecker(s.model).HasPermission(ctx, callerDID, streamerDID, moderation.PermissionClip)
+		if err != nil {
+			return false, err
+		}
+		if hasPerm {
+			return true, nil
+		}
+		switch okBy {
+		case "mods":
+			return false, nil
+		case "followers":
+			follow, err := s.model.GetUserFollowingUser(ctx, callerDID, streamerDID)
+			return follow != nil, err
+		case "streamerFollows":
+			follow, err := s.model.GetUserFollowingUser(ctx, streamerDID, callerDID)
+			return follow != nil, err
+		default:
+			return false, nil
+		}
 	default:
 		return false, nil
 	}
@@ -93,15 +110,8 @@ func (s *Server) HandleGetClip(c echo.Context) error {
 		return echo.NewHTTPError(http.StatusUnauthorized, "AuthenticationRequired")
 	}
 	if !s.allowClipRate(caller.DID) {
+		log.Warn(ctx, "getClip: rate limit exceeded", "caller", caller.DID)
 		return echo.NewHTTPError(http.StatusTooManyRequests, "RateLimitExceeded")
-	}
-	if s.clipSem != nil {
-		select {
-		case s.clipSem <- struct{}{}:
-			defer func() { <-s.clipSem }()
-		default:
-			return echo.NewHTTPError(http.StatusServiceUnavailable, "ClipUnavailable")
-		}
 	}
 	start, err := time.Parse(time.RFC3339, c.QueryParam("start"))
 	if err != nil {
@@ -131,6 +141,24 @@ func (s *Server) HandleGetClip(c echo.Context) error {
 		return echo.NewHTTPError(http.StatusForbidden, "ClipNotAllowed")
 	}
 
+	releaseSem := func() {}
+	if s.clipSem != nil {
+		select {
+		case s.clipSem <- struct{}{}:
+			released := false
+			releaseSem = func() {
+				if !released {
+					released = true
+					<-s.clipSem
+				}
+			}
+			defer releaseSem()
+		default:
+			log.Warn(ctx, "getClip: concurrency limit reached", "streamer", did, "caller", caller.DID)
+			return echo.NewHTTPError(http.StatusServiceUnavailable, "ClipUnavailable")
+		}
+	}
+
 	clip, err := vod.FindClipWithCache(ctx, s.statefulDB, s.playbackStore, s.mm, s.clipCache, did, start, end, false)
 	switch {
 	case errors.Is(err, vod.ErrClipNotFound):
@@ -140,23 +168,24 @@ func (s *Server) HandleGetClip(c echo.Context) error {
 	case err != nil:
 		return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
 	}
+	defer clip.Close()
 	if s.clipCache != nil {
 		if err := s.clipCache.Save(did, clip); err != nil {
 			log.Warn(ctx, "getClip: failed to cache clip to disk", "streamer", did, "error", err)
 		}
 	}
-	defer clip.Close()
 	header, err := clip.Header(ctx)
 	if err != nil {
 		return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
 	}
+	releaseSem()
 
 	h := c.Response().Header()
 	h.Set("Content-Type", "video/mp4")
 	h.Set("Content-Length", strconv.FormatInt(int64(len(header))+clip.BodySize(), 10))
 	if startMs := clip.FirstStartMs(); startMs > 0 {
-		h.Set("X-Clip-Start-Ms", strconv.FormatInt(startMs, 10))
-		h.Set("Access-Control-Expose-Headers", "Content-Length, X-Clip-Start-Ms")
+		h.Set("X-Clip-Start", time.UnixMilli(startMs).UTC().Format(time.RFC3339Nano))
+		h.Set("Access-Control-Expose-Headers", "Content-Length, X-Clip-Start")
 	}
 	c.Response().WriteHeader(http.StatusOK)
 	if _, err := c.Response().Write(header); err != nil {

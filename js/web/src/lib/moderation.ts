@@ -11,6 +11,7 @@ export interface ModerationPermissions {
   canHide: boolean;
   canPin: boolean;
   canManageLivestream: boolean;
+  canClip: boolean;
   isOwner: boolean;
 }
 
@@ -115,6 +116,7 @@ export function moderationPermissionsFor(
       canHide: isOwner,
       canPin: isOwner,
       canManageLivestream: isOwner,
+      canClip: isOwner,
       isOwner,
     };
   }
@@ -138,6 +140,7 @@ export function moderationPermissionsFor(
     canHide: granted.has("hide"),
     canPin: granted.has("message.pin"),
     canManageLivestream: granted.has("livestream.manage"),
+    canClip: granted.has("clip"),
     isOwner: false,
   };
 }

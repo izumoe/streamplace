@@ -149,34 +149,3 @@ it("disables all privacy toggles while a save is in flight and re-enables them a
     expect(control.getAttribute("aria-disabled")).not.toBe("true");
   }
 });
-
-it("renders the 4-way clip policy selector and persists changes", async () => {
-  const saveRecord = vi.fn().mockResolvedValue(undefined);
-  useStore.setState({ createServerSettingsRecord: saveRecord });
-  await render();
-
-  const radios = () =>
-    Array.from(container.querySelectorAll<HTMLButtonElement>('[role="radio"]'));
-  expect(radios()).toHaveLength(4);
-  expect(radios().map((r) => r.getAttribute("aria-checked"))).toEqual([
-    "true",
-    "false",
-    "false",
-    "false",
-  ]);
-
-  await act(async () => {
-    radios()[1].click();
-  });
-  expect(saveRecord).toHaveBeenCalledWith({ clipPolicy: "following" });
-
-  await act(async () => {
-    radios()[2].click();
-  });
-  expect(saveRecord).toHaveBeenCalledWith({ clipPolicy: "streamerFollows" });
-
-  await act(async () => {
-    radios()[3].click();
-  });
-  expect(saveRecord).toHaveBeenCalledWith({ clipPolicy: "off" });
-});

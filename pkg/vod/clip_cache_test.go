@@ -126,3 +126,52 @@ func TestClipCacheConcurrentRace(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestClipCacheLazyReaderAndAccounting(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	cache, err := NewClipCache(dir, 5*time.Minute, 100)
+	require.NoError(t, err)
+	cache.now = func() time.Time { return now }
+	defer cache.Close()
+
+	t0 := now.Add(-time.Minute)
+	// Save three separate cached files and read a clip spanning all of them.
+	for i, ch := range []byte{'a', 'b', 'c'} {
+		ts := t0.Add(time.Duration(i*10) * time.Second)
+		c := &Clip{parts: []clipPart{{startMs: ts.UnixMilli(), data: bytes.Repeat([]byte{ch}, 25), size: 25}}}
+		require.NoError(t, cache.Save("did:plc:multi", c))
+	}
+	spanned, err := FindClipWithCache(ctx, nil, nil, sliceSegmentBuffer{}, cache, "did:plc:multi", t0, t0.Add(25*time.Second), false)
+	require.NoError(t, err)
+	var out bytes.Buffer
+	require.NoError(t, spanned.WriteSegments(ctx, &out))
+	want := append(append(bytes.Repeat([]byte{'a'}, 25), bytes.Repeat([]byte{'b'}, 25)...), bytes.Repeat([]byte{'c'}, 25)...)
+	require.Equal(t, want, out.Bytes())
+
+	// While pinned, expiring entries keeps totalBytes counted until Close().
+	now = now.Add(6 * time.Minute)
+	cache.Prune()
+	cache.mu.Lock()
+	require.Equal(t, int64(75), cache.totalBytes)
+	cache.mu.Unlock()
+
+	spanned.Close()
+	cache.mu.Lock()
+	require.Equal(t, int64(0), cache.totalBytes)
+	cache.mu.Unlock()
+
+	// When inFlightBytes + total exceeds maxBytes, Save skips caching cleanly.
+	cache.mu.Lock()
+	cache.inFlightBytes = 80
+	cache.mu.Unlock()
+	skipped := &Clip{parts: []clipPart{{startMs: t0.UnixMilli(), data: bytes.Repeat([]byte{'z'}, 30), size: 30}}}
+	require.NoError(t, cache.Save("did:plc:skip", skipped))
+	matches, err := filepath.Glob(filepath.Join(dir, "clip-*.m4s"))
+	require.NoError(t, err)
+	require.Empty(t, matches)
+	cache.mu.Lock()
+	cache.inFlightBytes = 0
+	cache.mu.Unlock()
+}
