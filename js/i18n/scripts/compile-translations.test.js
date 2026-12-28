@@ -26,7 +26,6 @@ function fixture(t) {
     path.join(root, "node_modules"),
     "dir",
   );
-  fs.mkdirSync(path.join(root, "js/app/public"), { recursive: true });
   return root;
 }
 
@@ -46,12 +45,6 @@ test("generates translations and updates existing consumer files", async (t) => 
     path.join(root, "js/i18n/public", locale),
     "utf8",
   );
-  assert.deepEqual(
-    JSON.parse(
-      fs.readFileSync(path.join(root, "js/app/public", locale), "utf8"),
-    ),
-    JSON.parse(initial),
-  );
 
   fs.appendFileSync(
     path.join(root, "js/i18n/locales/en-US/common.ftl"),
@@ -59,7 +52,7 @@ test("generates translations and updates existing consumer files", async (t) => 
   );
   fs.mkdirSync(path.join(root, "js/web/public"), { recursive: true });
   await compile(root);
-  for (const consumer of ["i18n", "app", "web"]) {
+  for (const consumer of ["i18n", "web"]) {
     const output = JSON.parse(
       fs.readFileSync(path.join(root, `js/${consumer}/public`, locale), "utf8"),
     );
@@ -83,7 +76,7 @@ test("keeps generated JSON readable during overlapping compilations", async (t) 
       JSON.parse(fs.readFileSync(path.join(outputDir, file), "utf8")),
     ]);
   function assertOutputs() {
-    for (const consumer of ["i18n", "app", "web"]) {
+    for (const consumer of ["i18n", "web"]) {
       for (const [file, messages] of expected) {
         const output = path.join(root, `js/${consumer}/public/locales`, file);
         assert.deepEqual(JSON.parse(fs.readFileSync(output, "utf8")), messages);
@@ -112,7 +105,7 @@ test("keeps generated JSON readable during overlapping compilations", async (t) 
   assertOutputs();
   // Directory iteration can miss entries replaced during the scan. Every
   // expected path must remain readable above; check the listing once settled.
-  for (const consumer of ["i18n", "app", "web"]) {
+  for (const consumer of ["i18n", "web"]) {
     assert.deepEqual(
       fs
         .readdirSync(path.join(root, `js/${consumer}/public/locales`), {
@@ -126,7 +119,7 @@ test("keeps generated JSON readable during overlapping compilations", async (t) 
 
 test("reports output failures without leaving temporary files", async (t) => {
   const root = fixture(t);
-  const outputDir = path.join(root, "js/app/public/locales/en-US");
+  const outputDir = path.join(root, "js/web/public/locales/en-US");
   fs.mkdirSync(path.join(outputDir, "common.json"), { recursive: true });
   await assert.rejects(compile(root), (error) => {
     assert.equal(error.code, 1);

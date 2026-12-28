@@ -11,7 +11,6 @@ bin
 .build
 .wrangler
 description.md
-lerna-debug.log
 build-*
 !hack/build-native.sh
 .ci/build.env
@@ -22,9 +21,7 @@ oom
 *.tsbuildinfo
 node-compile-cache
 target
-my-release-key.keystore
 test.xml
-js/app/src/build-info.json
 *.env
 muxl.wasm
 /moderation
@@ -33,15 +30,5 @@ libstreamplace/
 /.polytoken/*
 js/web/.tanstack/
 
-# .claude is globally ignored; ship project skills with the repo anyway
-!.claude/
-!.claude/skills/
-!.claude/skills/**
-# but keep per-machine settings local
-/.claude/settings.local.json
-
 # white-label brand override (see brand/README.md)
 /brand/custom
-
-# maestro screenshots, logs and reports (hack/e2e-local.sh)
-.maestro/artifacts/

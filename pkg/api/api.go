@@ -30,7 +30,6 @@ import (
 	"stream.place/streamplace/pkg/appbsky"
 
 	"github.com/streamplace/oatproxy/pkg/oatproxy"
-	"stream.place/streamplace/js/app"
 	web "stream.place/streamplace/js/web"
 	"stream.place/streamplace/pkg/accessctl"
 	"stream.place/streamplace/pkg/acme"
@@ -70,9 +69,7 @@ type StreamplaceAPI struct {
 	Model         model.Model
 	StatefulDB    *statedb.StatefulDB
 	LocalDB       localdb.LocalDB
-	Updater       *Updater
 	Signer        *eip712.EIP712Signer
-	Mimes         map[string]string
 	Notifier      notifications.Notifier
 	MediaManager  *media.MediaManager
 	MediaSigner   media.MediaSigner
@@ -118,14 +115,9 @@ type WebsocketTracker struct {
 }
 
 func MakeStreamplaceAPI(cli *config.CLI, mod model.Model, statefulDB *statedb.StatefulDB, noter notifications.Notifier, mm *media.MediaManager, ms media.MediaSigner, bus *bus.Bus, atsync *atproto.ATProtoSynchronizer, d *director.Director, op *oatproxy.OATProxy, ldb localdb.LocalDB, um *upload.Manager, playbackStore blob.Store, viewLog *viewlog.Writer) (*StreamplaceAPI, error) {
-	updater, err := PrepareUpdater(cli)
-	if err != nil {
-		return nil, err
-	}
 	a := &StreamplaceAPI{CLI: cli,
 		Model:            mod,
 		StatefulDB:       statefulDB,
-		Updater:          updater,
 		Notifier:         noter,
 		MediaManager:     mm,
 		MediaSigner:      ms,
@@ -144,10 +136,6 @@ func MakeStreamplaceAPI(cli *config.CLI, mod model.Model, statefulDB *statedb.St
 		rtmpSessionsLock: sync.Mutex{},
 		LocalDB:          ldb,
 		IngestHosts:      rtmps.NewIngestHosts(cli.DeprecatedIngestHosts),
-	}
-	a.Mimes, err = updater.GetMimes()
-	if err != nil {
-		return nil, err
 	}
 	return a, nil
 }
@@ -211,10 +199,6 @@ func (a *StreamplaceAPI) Handler(ctx context.Context) (http.Handler, error) {
 	addFunc(apiRouter, "POST", "/api/notification", a.HandleNotification(ctx))
 	addFunc(apiRouter, "DELETE", "/api/notification", a.HandleNotificationDelete(ctx))
 	addFunc(apiRouter, "GET", "/api/notification/vapid-public-key", a.HandleVapidPublicKey(ctx))
-	// old clients
-	addFunc(router, "GET", "/app-updates", a.HandleAppUpdates(ctx))
-	// new ones
-	addFunc(apiRouter, "GET", "/api/manifest", a.HandleAppUpdates(ctx))
 	addFunc(apiRouter, "POST", "/api/segment", a.HandleSegment(ctx))
 	addFunc(apiRouter, "GET", "/api/healthz", a.HandleHealthz(ctx))
 	// they're jpegs now
@@ -290,15 +274,6 @@ func (a *StreamplaceAPI) Handler(ctx context.Context) (http.Handler, error) {
 	router.GET("/.well-known/atproto-did", a.HandleAtprotoDID(ctx))
 	router.GET("/dl/*params", a.HandleAppDownload(ctx))
 	router.POST("/", a.HandleWebRTCIngest(ctx))
-	nativeFiles, err := app.Files()
-	if err != nil {
-		return nil, fmt.Errorf("loading native update assets: %w", err)
-	}
-	nativeHandler := a.FileHandler(ctx, http.FileServer(http.FS(nativeFiles)))
-	for path := range a.Mimes {
-		router.Handler(http.MethodGet, "/"+path, nativeHandler)
-		router.Handler(http.MethodHead, "/"+path, nativeHandler)
-	}
 	if a.CLI.FrontendProxy != "" {
 		u, err := url.Parse(a.CLI.FrontendProxy)
 		if err != nil {
@@ -403,7 +378,7 @@ func (a *StreamplaceAPI) notFoundLinkingHandler(ctx context.Context, linker *lin
 	files := frontendFS
 	fsys := AppHostingFS{http.FS(files)}
 
-	fileHandler := a.FileHandler(ctx, http.FileServer(fsys))
+	fileHandler := http.FileServer(fsys)
 	defaultHandler := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if strings.HasPrefix(req.URL.Path, "/api/") {
 			apierrors.WriteHTTPNotFound(w, "API route not found", nil)
@@ -568,17 +543,6 @@ func (a *StreamplaceAPI) hydrateAuthorName(ctx context.Context, author *appbsky.
 	}
 	if name := strings.TrimSpace(*bp.DisplayName); name != "" {
 		author.DisplayName = &name
-	}
-}
-
-func (a *StreamplaceAPI) FileHandler(ctx context.Context, fs http.Handler) http.HandlerFunc {
-	return func(w http.ResponseWriter, req *http.Request) {
-		noslash := req.URL.Path[1:]
-		ct, ok := a.Mimes[noslash]
-		if ok {
-			w.Header().Set("content-type", ct)
-		}
-		fs.ServeHTTP(w, req)
 	}
 }
 

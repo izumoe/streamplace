@@ -41,16 +41,6 @@ if meson.is_cross_build()
 endif
 
 streamplace_deps = []
-# if host_machine.system() == 'linux'
-#   mistserver_proj = subproject(
-#     'mistserver',
-#     default_options: {
-#       'APPNAME': 'MistServer',glib
-#     },
-#   )
-#   mistserver = mistserver_proj.get_variable('libmistserver_dep')
-#   streamplace_deps += mistserver
-# endif
 
 x264_proj = subproject(
   'x264',

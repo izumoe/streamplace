@@ -14,14 +14,14 @@ import (
 
 	"github.com/labstack/echo/v4"
 	"github.com/stretchr/testify/require"
-	"stream.place/streamplace/js/app"
+	"stream.place/streamplace/js/web"
 	"stream.place/streamplace/pkg/config"
 	"stream.place/streamplace/pkg/statedb"
 )
 
 func bundledFile(t *testing.T, name string) []byte {
 	t.Helper()
-	files, err := app.Files()
+	files, err := web.Files()
 	require.NoError(t, err)
 	f, err := files.Open(name)
 	require.NoError(t, err)

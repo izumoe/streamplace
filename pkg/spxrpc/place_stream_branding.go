@@ -14,7 +14,7 @@ import (
 
 	"github.com/labstack/echo/v4"
 	"gorm.io/gorm"
-	"stream.place/streamplace/js/app"
+	"stream.place/streamplace/js/web"
 	"stream.place/streamplace/pkg/branding"
 	"stream.place/streamplace/pkg/log"
 	"stream.place/streamplace/pkg/placestream"
@@ -338,7 +338,7 @@ func (s *Server) handleBrandingImage(c echo.Context, keys []string, fallback, fa
 		}
 	}
 	if data == nil {
-		distFiles, fsErr := app.Files()
+		distFiles, fsErr := web.Files()
 		if fsErr != nil {
 			return echo.NewHTTPError(http.StatusInternalServerError, "failed to fetch branding image")
 		}
@@ -370,7 +370,7 @@ func (s *Server) HandleLinkBanner(c echo.Context) error {
 		c.Response().Header().Set("Cache-Control", "public, max-age=300")
 		return c.Blob(http.StatusOK, mimeType, data)
 	}
-	distFiles, fsErr := app.Files()
+	distFiles, fsErr := web.Files()
 	if fsErr != nil {
 		return echo.NewHTTPError(http.StatusInternalServerError, "failed to load link banner")
 	}

@@ -69,8 +69,6 @@ size or build-time improvement has been measured for the candidates below.
 - Automatic certificates support secure listeners. An HTTPS reverse proxy alone
   does not supply the QUIC listener's TLS certificate.
 - S3/local blob storage and the static/Bunny CDN provider boundary already exist.
-- `js/playback-router` is an external Cloudflare worker. Review its HLS health
-  checks and server discovery for the target MoQ deployment.
 
 ## Smaller and simpler
 

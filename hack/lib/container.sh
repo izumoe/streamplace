@@ -12,10 +12,6 @@ CONTAINER=""
 if [ -f /.dockerenv ] || [ -f /run/.containerenv ]; then
   echo "already inside a container; running in place"
 else
-  if [[ "$NAME" != streamplace* ]]; then
-    echo "refusing: $REPO is not a streamplace-* checkout" >&2
-    return 1
-  fi
   bash "$REPO/hack/container.sh" ensure
   CONTAINER="$(bash "$REPO/hack/container.sh" name)"
 fi

@@ -7,10 +7,10 @@
 #   hack/container.sh ensure      # container exists and is running
 #   hack/container.sh dev-setup   # ensure, then `make dev-setup` inside it
 #
-# The container is named after the checkout directory (streamplace-N), mounts
+# The container is named after the checkout directory, mounts
 # the checkout's parent at the same absolute path (so sibling checkouts are
 # visible), and comes from the builder image pinned in
-# .ci/dockerfile-hash.yaml. See .claude/skills/streamplace-docker/SKILL.md.
+# .ci/dockerfile-hash.yaml.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -34,12 +34,6 @@ if [[ "$MODE" == name ]]; then
     fi
   done
   echo "no running container for $NAME — run 'make container' first" >&2
-  exit 1
-fi
-
-if [[ "$NAME" != streamplace* ]]; then
-  echo "refusing: $REPO is not a streamplace-* checkout, so the container would" >&2
-  echo "be named '$NAME'. Run this from the checkout you were assigned." >&2
   exit 1
 fi
 
