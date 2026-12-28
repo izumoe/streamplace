@@ -20,6 +20,7 @@ import {
   Rabbit,
   RectangleHorizontal,
   Rewind,
+  Scissors,
   Settings,
   Snail,
   StepBack,
@@ -62,6 +63,12 @@ import { PlayerSeekBar } from "./player-seek-bar";
 
 const PLAYBACK_RATES = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
 const FEEDBACK_DURATION_MS = 1500;
+
+export type PlayerClipControl = {
+  allowed: boolean;
+  tooltip: string;
+  onClip: () => void;
+};
 
 export type PlayerControlsProps = {
   audioStems?: AudioStem[];
@@ -110,6 +117,8 @@ export type PlayerControlsProps = {
   showDanmu: boolean;
   /** Toggle the danmu overlay. */
   onShowDanmuChange: (showDanmu: boolean) => void;
+  /** Optional live clip button configuration. */
+  clip?: PlayerClipControl;
 };
 
 export function shouldShowUnmutePrompt(playing: boolean, muted: boolean) {
@@ -139,6 +148,7 @@ export function PlayerControls({
   onShowStatsChange,
   showDanmu,
   onShowDanmuChange,
+  clip,
 }: PlayerControlsProps) {
   const [videoPlaying, setPlaying] = useState(false);
   const [videoMuted, setMuted] = useState(true);
@@ -773,6 +783,26 @@ export function PlayerControls({
               </DropdownMenuCheckboxItem>
             </DropdownMenuContent>
           </DropdownMenu>
+
+          {isLive && clip && (
+            <button
+              type="button"
+              onClick={() => {
+                if (clip.allowed) clip.onClip();
+              }}
+              aria-disabled={!clip.allowed}
+              aria-label={clip.tooltip}
+              title={clip.tooltip}
+              className={cn(
+                "flex size-11 items-center justify-center rounded-md text-white transition-colors @sm:pointer-fine:size-auto @sm:pointer-fine:p-1",
+                clip.allowed
+                  ? "hover:bg-white/10 hover:text-white/80"
+                  : "cursor-not-allowed opacity-45",
+              )}
+            >
+              <Scissors className="h-5 w-5" />
+            </button>
+          )}
 
           <button
             type="button"

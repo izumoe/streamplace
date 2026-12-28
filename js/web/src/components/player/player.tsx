@@ -18,7 +18,6 @@ import { Button } from "../ui/button";
 import { Loader } from "../ui/loader";
 import type { AudioMix, AudioStem } from "./audio-stems";
 import { ContentWarningOverlay } from "./content-warning-overlay";
-import { HLSPlayer } from "./hls-player";
 import { MoQPlayer } from "./moq-player";
 import { supportsMoqPlayback } from "./moq-source";
 import { usePlaybackSession, withPlaybackSession } from "./playback-session";
@@ -28,9 +27,12 @@ import {
   shouldShowBufferingIndicator,
   type BufferingMediaEvent,
 } from "./player-buffering";
-import { PlayerControls } from "./player-controls";
+import { PlayerControls, type PlayerClipControl } from "./player-controls";
 import { WebRTCPlayer } from "./webrtc-player";
 
+const HLSPlayer = lazy(() =>
+  import("./hls-player").then((m) => ({ default: m.HLSPlayer })),
+);
 const StatsOverlay = lazy(() => import("./stats-overlay"));
 
 export type PlayerProps = {
@@ -77,6 +79,9 @@ export type PlayerProps = {
   /** Authenticated PDS agent for pre-live owner playback sessions. */
   pdsAgent?: StreamplaceAgent | null;
   audioStems?: AudioStem[];
+  clip?: PlayerClipControl;
+  /** Mute the player externally (e.g. while the clip preview dialog is open). */
+  forceMuted?: boolean;
 };
 
 /** One quality option shown in the player's settings menu. */
@@ -209,8 +214,11 @@ export function Player({
   isStreamer,
   pdsAgent,
   audioStems,
+  clip,
+  forceMuted = false,
 }: PlayerProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const savedMutedBeforeForceRef = useRef<boolean | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const { fullscreen } = useFullscreen();
@@ -492,6 +500,20 @@ export function Player({
     };
   }, [bumpControls]);
 
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    if (forceMuted) {
+      if (savedMutedBeforeForceRef.current === null) {
+        savedMutedBeforeForceRef.current = video.muted;
+      }
+      video.muted = true;
+    } else if (savedMutedBeforeForceRef.current !== null) {
+      video.muted = savedMutedBeforeForceRef.current;
+      savedMutedBeforeForceRef.current = null;
+    }
+  }, [forceMuted]);
+
   const setQuality = useCallback(
     (index: number) => {
       backendRef.current?.setQuality(index);
@@ -564,7 +586,7 @@ export function Player({
           canvasRef={canvasRef}
           src={src}
           paused={moqPaused}
-          muted={moqMuted}
+          muted={forceMuted || moqMuted}
           volume={moqVolume}
           audioMix={audioMix}
           onAudioStemsChange={handleAudioStems}
@@ -698,6 +720,7 @@ export function Player({
           onShowStatsChange={setShowStats}
           showDanmu={showDanmu}
           onShowDanmuChange={(v) => onShowDanmuChange?.(v)}
+          clip={clip}
         />
       )}
 
@@ -808,20 +831,22 @@ function PlayerBackend({
     );
   }
   return (
-    <HLSPlayer
-      ref={ref}
-      videoRef={videoRef}
-      src={src}
-      active={active}
-      mode={mode}
-      startTime={startTime}
-      lowLatency={lowLatency}
-      onPlaybackElsewhere={onPlaybackElsewhere}
-      onInvalidSession={onInvalidSession}
-      onError={onError}
-      onQualitiesChange={onQualitiesChange}
-      onCurrentQualityChange={onCurrentQualityChange}
-      onStatsChange={onStatsChange}
-    />
+    <Suspense fallback={null}>
+      <HLSPlayer
+        ref={ref}
+        videoRef={videoRef}
+        src={src}
+        active={active}
+        mode={mode}
+        startTime={startTime}
+        lowLatency={lowLatency}
+        onPlaybackElsewhere={onPlaybackElsewhere}
+        onInvalidSession={onInvalidSession}
+        onError={onError}
+        onQualitiesChange={onQualitiesChange}
+        onCurrentQualityChange={onCurrentQualityChange}
+        onStatsChange={onStatsChange}
+      />
+    </Suspense>
   );
 }

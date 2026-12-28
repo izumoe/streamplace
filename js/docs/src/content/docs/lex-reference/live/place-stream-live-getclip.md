@@ -33,6 +33,7 @@ _Schema not defined._
 
 - `ClipNotFound`: This node has no published segments of the stream in the requested range.
 - `ClipUnavailable`: Part of the requested range is still being recorded and is held only by the node the streamer is streaming to; retry there, or later once the recording has been written.
+- `ClipNotAllowed`: Clipping is disabled on this node or restricted by the streamer's clip policy.
 
 ---
 
@@ -77,6 +78,10 @@ _Schema not defined._
         {
           "name": "ClipUnavailable",
           "description": "Part of the requested range is still being recorded and is held only by the node the streamer is streaming to; retry there, or later once the recording has been written."
+        },
+        {
+          "name": "ClipNotAllowed",
+          "description": "Clipping is disabled on this node or restricted by the streamer's clip policy."
         }
       ]
     }

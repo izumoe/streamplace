@@ -34,3 +34,23 @@ export function getStreamplaceUrl(): string {
     "Could not determine streamplaceUrl. Set VITE_STREAMPLACE_URL or run the web app from a browser.",
   );
 }
+
+export function originMatchesNode(
+  nodeUrl: string,
+  issuerUrl: string | undefined,
+): boolean {
+  if (!issuerUrl) return false;
+  try {
+    const node = new URL(nodeUrl);
+    const issuer = new URL(issuerUrl);
+    if (node.protocol === "http:" && node.hostname === "localhost") {
+      node.hostname = "127.0.0.1";
+    }
+    if (issuer.protocol === "http:" && issuer.hostname === "localhost") {
+      issuer.hostname = "127.0.0.1";
+    }
+    return node.origin === issuer.origin;
+  } catch {
+    return false;
+  }
+}

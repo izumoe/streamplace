@@ -17,7 +17,9 @@ import {
   vi,
 } from "vitest";
 import { createStore } from "zustand/vanilla";
-import { StreamSettingsPage } from ".";
+import { Route } from ".";
+
+const StreamSettingsPage = Route.options.component!;
 
 const did = "did:plc:creator";
 const warning = "place.stream.metadata.contentWarnings#death";

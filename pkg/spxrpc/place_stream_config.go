@@ -15,5 +15,7 @@ func (s *Server) handlePlaceStreamConfigGetEnv(ctx context.Context) (*placestrea
 		t := true
 		out.GamesEnabled = &t
 	}
+	clipsEnabled := !s.cli.DisableClips
+	out.ClipsEnabled = &clipsEnabled
 	return &out, nil
 }

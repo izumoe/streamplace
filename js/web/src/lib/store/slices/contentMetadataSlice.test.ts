@@ -108,6 +108,55 @@ describe("updateContentMetadata", () => {
     });
   });
 
+  it("preserves and updates clippingPolicy and clippingOKBy and drops clippingOKBy when off", async () => {
+    let savedRecord: PutRecordInput["record"] = {
+      distributionPolicy: {
+        allowGenAiTraining: true,
+        clippingPolicy: "on",
+        clippingOKBy: "followers",
+      },
+    };
+    const state = makeMetadataState({
+      getRecord: async () => ({
+        data: { value: structuredClone(savedRecord) },
+      }),
+      putRecord: async (input: PutRecordInput) => {
+        savedRecord = structuredClone(input.record);
+        return { data: { cid: "metadata-cid" } };
+      },
+    });
+
+    await state.updateContentMetadata({
+      distributionPolicy: { deleteAfter: 300 },
+    });
+    expect(savedRecord.distributionPolicy).toEqual({
+      allowGenAiTraining: true,
+      deleteAfter: 300,
+      clippingPolicy: "on",
+      clippingOKBy: "followers",
+    });
+
+    await state.updateContentMetadata({
+      distributionPolicy: { clippingPolicy: "off" },
+    });
+    expect(savedRecord.distributionPolicy).toEqual({
+      allowGenAiTraining: true,
+      clippingPolicy: "off",
+    });
+
+    await state.updateContentMetadata({
+      distributionPolicy: {
+        clippingPolicy: "on",
+        clippingOKBy: "streamerFollows",
+      },
+    });
+    expect(savedRecord.distributionPolicy).toEqual({
+      allowGenAiTraining: true,
+      clippingPolicy: "on",
+      clippingOKBy: "streamerFollows",
+    });
+  });
+
   it("preserves offline rights and distribution settings through live warning edits", async () => {
     const uri = "at://did:plc:creator/place.stream.metadata.configuration/self";
     let savedRecord: PutRecordInput["record"] = {};

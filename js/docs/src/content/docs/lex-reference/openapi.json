@@ -3731,6 +3731,9 @@
                         },
                         {
                           "const": "ClipUnavailable"
+                        },
+                        {
+                          "const": "ClipNotAllowed"
                         }
                       ]
                     },
@@ -4425,6 +4428,10 @@
                     "gamesEnabled": {
                       "type": "boolean",
                       "description": "Whether the games API is configured and available"
+                    },
+                    "clipsEnabled": {
+                      "type": "boolean",
+                      "description": "Whether livestream clipping is enabled on this node"
                     }
                   }
                 }

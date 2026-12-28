@@ -1,10 +1,7 @@
-import * as Sentry from "@sentry/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider, createRouter } from "@tanstack/react-router";
-import { StrictMode, useEffect } from "react";
+import { StrictMode, Suspense, lazy, useEffect } from "react";
 import { createRoot } from "react-dom/client";
-import { LoginModal } from "./components/auth/login-modal";
-import { PdsHostSelectorModal } from "./components/auth/pds-host-selector-modal";
 import { Toaster } from "./components/ui/sonner";
 import { syncThemeClass } from "./hooks/use-color-scheme";
 import "./lib/i18n";
@@ -15,12 +12,25 @@ import { useStore } from "./lib/store";
 import { routeTree } from "./routeTree.gen";
 import "./styles.css";
 
+const LoginModal = lazy(() =>
+  import("./components/auth/login-modal").then((m) => ({
+    default: m.LoginModal,
+  })),
+);
+const PdsHostSelectorModal = lazy(() =>
+  import("./components/auth/pds-host-selector-modal").then((m) => ({
+    default: m.PdsHostSelectorModal,
+  })),
+);
+
 const SENTRY_DSN = import.meta.env.VITE_SENTRY_DSN as string | undefined;
 if (SENTRY_DSN) {
-  Sentry.init({
-    dsn: SENTRY_DSN,
-    environment: import.meta.env.MODE,
-    tracesSampleRate: 0.1,
+  void import("@sentry/react").then((Sentry) => {
+    Sentry.init({
+      dsn: SENTRY_DSN,
+      environment: import.meta.env.MODE,
+      tracesSampleRate: 0.1,
+    });
   });
 }
 
@@ -61,6 +71,7 @@ if (!rootEl) {
 // OAuth client treats it as the identity server for the
 // round-trip, and the PDS handles account creation for new users).
 function AuthShell() {
+  const showLoginModal = useStore((s) => s.showLoginModal);
   const showPdsModal = useStore((s) => s.showPdsModal);
   const closePdsModal = useStore((s) => s.closePdsModal);
   const { signIn } = useSession();
@@ -76,20 +87,28 @@ function AuthShell() {
   return (
     <>
       <RouterProvider router={router} />
-      <LoginModal />
-      <PdsHostSelectorModal
-        open={showPdsModal}
-        onOpenChange={(open) => {
-          if (!open) closePdsModal();
-        }}
-        onSubmit={(pdsHost) => {
-          closePdsModal();
-          // The OAuth client accepts a PDS URL in place of a handle
-          // here; the PDS handles the auth round-trip and account
-          // creation for new users.
-          void signIn(pdsHost, "popup");
-        }}
-      />
+      {showLoginModal && (
+        <Suspense fallback={null}>
+          <LoginModal />
+        </Suspense>
+      )}
+      {showPdsModal && (
+        <Suspense fallback={null}>
+          <PdsHostSelectorModal
+            open={showPdsModal}
+            onOpenChange={(open) => {
+              if (!open) closePdsModal();
+            }}
+            onSubmit={(pdsHost) => {
+              closePdsModal();
+              // The OAuth client accepts a PDS URL in place of a handle
+              // here; the PDS handles the auth round-trip and account
+              // creation for new users.
+              void signIn(pdsHost, "popup");
+            }}
+          />
+        </Suspense>
+      )}
     </>
   );
 }

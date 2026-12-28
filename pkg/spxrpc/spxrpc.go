@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -31,6 +32,7 @@ import (
 	"stream.place/streamplace/pkg/statedb"
 	"stream.place/streamplace/pkg/upload"
 	"stream.place/streamplace/pkg/viewlog"
+	"stream.place/streamplace/pkg/vod"
 )
 
 type Server struct {
@@ -67,6 +69,9 @@ type Server struct {
 	// generated against. Zero-valued for self-hosted.
 	live              liveCDN
 	aliases           map[string]string
+	clipCache         *vod.ClipCache
+	clipSem           chan struct{}
+	clipLimiters      *cache.Cache
 	identityDirectory func() identity.Directory
 	identityRefreshes *cache.Cache
 }
@@ -121,8 +126,19 @@ func NewServer(ctx context.Context, cli *config.CLI, model model.Model, stateful
 		playbackStore:   playbackStore,
 		viewLog:         viewLog,
 		aliases:         aliases,
+		clipSem:         make(chan struct{}, 8),
+		clipLimiters:    cache.New(10*time.Minute, 15*time.Minute),
 	}
 	s.identityRefreshes = newIdentityRefreshCache()
+	if cli != nil && !cli.DisableClips && cli.DataDir != "" {
+		cc, err := vod.NewClipCache(filepath.Join(cli.DataDir, "clip-cache"), vod.DefaultClipCacheTTL, vod.DefaultClipCacheMaxBytes)
+		if err != nil {
+			log.Error(ctx, "failed to initialize clip cache", "error", err)
+		} else {
+			cc.StartPruner(ctx, time.Minute)
+			s.clipCache = cc
+		}
+	}
 	if atsync != nil {
 		s.identityDirectory = atsync.IdentityDirectory
 	}

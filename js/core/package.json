@@ -2,6 +2,7 @@
   "name": "@streamplace/core",
   "version": "0.13.5",
   "private": true,
+  "sideEffects": false,
   "description": "Streamplace platform-agnostic core (data layer, providers, i18n, theme tokens, hooks). No React Native or Expo dependencies.",
   "main": "./src/index.ts",
   "types": "./src/index.ts",

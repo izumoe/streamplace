@@ -10,6 +10,22 @@ type FollowStatus = {
 
 const FOLLOW_RECONCILE_WINDOW_MS = 60_000;
 
+export async function fetchFollowingUser(
+  nodeUrl: string,
+  userDID: string,
+  subjectDID: string,
+  signal?: AbortSignal,
+): Promise<string | null> {
+  const params = new URLSearchParams({ userDID, subjectDID });
+  const response = await fetch(
+    `${nodeUrl}/xrpc/place.stream.graph.getFollowingUser?${params}`,
+    { credentials: "include", signal },
+  );
+  if (!response.ok) throw new Error("Failed to load follow status");
+  const data: { follow?: { uri?: string } } = await response.json();
+  return data.follow?.uri ?? null;
+}
+
 export function useFollow(subjectDID: string | undefined) {
   const { did, pdsAgent } = useSession();
   const node = useStore((state) => state.url);
@@ -21,17 +37,12 @@ export function useFollow(subjectDID: string | undefined) {
     queryKey,
     enabled,
     queryFn: async ({ signal }): Promise<FollowStatus> => {
-      const params = new URLSearchParams({
-        userDID: did!,
-        subjectDID: subjectDID!,
-      });
-      const response = await fetch(
-        `${node}/xrpc/place.stream.graph.getFollowingUser?${params}`,
-        { credentials: "include", signal },
+      const indexedURI = await fetchFollowingUser(
+        node,
+        did!,
+        subjectDID!,
+        signal,
       );
-      if (!response.ok) throw new Error("Failed to load follow status");
-      const data: { follow?: { uri: string } } = await response.json();
-      const indexedURI = data.follow?.uri ?? null;
       const localStatus = queryClient.getQueryData<FollowStatus>(queryKey);
       if (
         localStatus?.reconcileUntil &&

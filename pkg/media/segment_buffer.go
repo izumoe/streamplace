@@ -42,9 +42,9 @@ type segmentBuffer struct {
 // bufferSegment appends a canonical segment to the stream's buffer. Called
 // for every validated segment — published or not, local or replicated — so
 // whatever this node has seen of a stream recently can be clipped. The bytes
-// are copied since the caller reuses its buffer. Expired buffers are evicted
-// here and by the node cache cleaner, so ending the last stream does not
-// keep its bytes alive indefinitely.
+// are copied since the caller may reuse its buffer. Expired buffers are evicted
+// here and by the node cache cleaner, so ending the last stream does not keep
+// its bytes alive indefinitely.
 func (mm *MediaManager) bufferSegment(did string, start time.Time, published, local bool, segment []byte, generation uint64, label string) {
 	mm.segBuffersMut.Lock()
 	defer mm.segBuffersMut.Unlock()

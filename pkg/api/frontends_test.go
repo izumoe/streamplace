@@ -1,7 +1,9 @@
 package api
 
 import (
+	"compress/gzip"
 	"encoding/json"
+	"io"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/NYTimes/gziphandler"
 	"github.com/labstack/echo/v4"
 	"github.com/streamplace/oatproxy/pkg/oatproxy"
 	"github.com/stretchr/testify/require"
@@ -54,6 +57,7 @@ func TestBundledWebFrontend(t *testing.T) {
 				require.Equal(t, "isolate-and-credentialless", rec.Header().Get("Document-Isolation-Policy"))
 				require.Empty(t, rec.Header().Get("Cross-Origin-Opener-Policy"))
 				require.Empty(t, rec.Header().Get("Cross-Origin-Embedder-Policy"))
+				require.NotContains(t, rec.Header().Get("Cache-Control"), "immutable", path)
 				require.NotContains(t, rec.Body.String(), "_expo/static/js/web", path)
 			}
 		})
@@ -63,7 +67,63 @@ func TestBundledWebFrontend(t *testing.T) {
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, script, nil))
 		require.Equal(t, http.StatusOK, rec.Code)
+		require.Equal(t, "public, max-age=31536000, immutable", rec.Header().Get("Cache-Control"))
+		require.Empty(t, rec.Header().Get("Content-Encoding"))
 		require.Equal(t, asset, rec.Body.Bytes())
+	})
+
+	t.Run("precompressed browser asset", func(t *testing.T) {
+		wrapped := gziphandler.GzipHandler(handler)
+		scriptPath := strings.TrimPrefix(script, "/")
+		wantBr, err := fs.ReadFile(files, scriptPath+".br")
+		require.NoError(t, err)
+
+		brReq := httptest.NewRequest(http.MethodGet, script, nil)
+		brReq.Header.Set("Accept-Encoding", "br, gzip")
+		brRec := httptest.NewRecorder()
+		wrapped.ServeHTTP(brRec, brReq)
+		require.Equal(t, http.StatusOK, brRec.Code)
+		require.Equal(t, "br", brRec.Header().Get("Content-Encoding"))
+		require.Contains(t, brRec.Header().Get("Vary"), "Accept-Encoding")
+		require.Equal(t, "public, max-age=31536000, immutable", brRec.Header().Get("Cache-Control"))
+		require.Contains(t, brRec.Header().Get("Content-Type"), "javascript")
+		require.Less(t, brRec.Body.Len(), len(asset))
+		require.Equal(t, wantBr, brRec.Body.Bytes())
+
+		gzReq := httptest.NewRequest(http.MethodGet, script, nil)
+		gzReq.Header.Set("Accept-Encoding", "gzip")
+		gzRec := httptest.NewRecorder()
+		wrapped.ServeHTTP(gzRec, gzReq)
+		require.Equal(t, http.StatusOK, gzRec.Code)
+		require.Equal(t, "gzip", gzRec.Header().Get("Content-Encoding"))
+		require.Contains(t, gzRec.Header().Get("Vary"), "Accept-Encoding")
+		require.Equal(t, "public, max-age=31536000, immutable", gzRec.Header().Get("Cache-Control"))
+		gr, err := gzip.NewReader(gzRec.Body)
+		require.NoError(t, err)
+		defer gr.Close()
+		decoded, err := io.ReadAll(gr)
+		require.NoError(t, err)
+		require.Equal(t, asset, decoded)
+
+		qZeroReq := httptest.NewRequest(http.MethodGet, script, nil)
+		qZeroReq.Header.Set("Accept-Encoding", "br;q=0, gzip;q=0")
+		qZeroRec := httptest.NewRecorder()
+		wrapped.ServeHTTP(qZeroRec, qZeroReq)
+		require.Equal(t, http.StatusOK, qZeroRec.Code)
+		require.Empty(t, qZeroRec.Header().Get("Content-Encoding"))
+		require.Equal(t, asset, qZeroRec.Body.Bytes())
+	})
+
+	t.Run("static icon and service worker caching", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/favicon.svg", nil))
+		require.Equal(t, http.StatusOK, rec.Code)
+		require.Equal(t, "public, max-age=2592000", rec.Header().Get("Cache-Control"))
+
+		swRec := httptest.NewRecorder()
+		handler.ServeHTTP(swRec, httptest.NewRequest(http.MethodGet, "/sw.js", nil))
+		require.Equal(t, http.StatusOK, swRec.Code)
+		require.Empty(t, swRec.Header().Get("Cache-Control"))
 	})
 
 	for _, path := range []string{

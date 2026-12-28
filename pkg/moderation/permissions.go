@@ -19,6 +19,7 @@ const (
 	PermissionLivestreamManage = "livestream.manage"
 	PermissionMessagePin       = "message.pin"
 	PermissionVodCommentHide   = "vod.comment.hide"
+	PermissionClip             = "clip"
 )
 
 // ActionPermissions maps moderation actions to required permissions
@@ -39,6 +40,7 @@ var ActionPermissions = map[string]string{
 	"deleteVideo":        PermissionLivestreamManage,
 	"createPin":          PermissionMessagePin,
 	"deletePin":          PermissionMessagePin,
+	"createClip":         PermissionClip,
 }
 
 // PermissionChecker validates moderation permissions

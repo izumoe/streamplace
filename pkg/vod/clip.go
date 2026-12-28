@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"sort"
 	"time"
 
@@ -32,6 +33,7 @@ type clipPart struct {
 	startMs   int64
 	data      []byte
 	key       string
+	filePath  string
 	off, size int64
 }
 
@@ -40,8 +42,26 @@ type clipPart struct {
 // blindly concatenatable MUXL, so the clip's MP4 is a synthesized faststart
 // header followed by their bytes verbatim, C2PA signatures included.
 type Clip struct {
-	store blob.Store
-	parts []clipPart
+	store   blob.Store
+	parts   []clipPart
+	release func()
+}
+
+// Close releases any cached disk snapshot pins held by this clip.
+func (c *Clip) Close() {
+	if c == nil || c.release == nil {
+		return
+	}
+	c.release()
+	c.release = nil
+}
+
+// FirstStartMs returns the start timestamp (Unix ms) of the clip's earliest segment.
+func (c *Clip) FirstStartMs() int64 {
+	if c == nil || len(c.parts) == 0 {
+		return 0
+	}
+	return c.parts[0].startMs
 }
 
 // SegmentBuffer is a node's in-memory buffer of recent segments; a
@@ -58,6 +78,12 @@ type SegmentBuffer interface {
 // takes whatever this node has of an open recording rather than refusing a
 // range it can't vouch for.
 func FindClip(ctx context.Context, state *statedb.StatefulDB, store blob.Store, buf SegmentBuffer, did string, from, to time.Time, moderation bool) (*Clip, error) {
+	return FindClipWithCache(ctx, state, store, buf, nil, did, from, to, moderation)
+}
+
+// FindClipWithCache behaves like FindClip, and also checks cache for segments
+// previously snapshotted to disk after they age out of buf.
+func FindClipWithCache(ctx context.Context, state *statedb.StatefulDB, store blob.Store, buf SegmentBuffer, cache *ClipCache, did string, from, to time.Time, moderation bool) (*Clip, error) {
 	fromMs, toMs := from.UnixMilli(), to.UnixMilli()
 	buffered := buf.BufferedSegments(did)
 	c := &Clip{store: store}
@@ -94,9 +120,16 @@ func FindClip(ctx context.Context, state *statedb.StatefulDB, store blob.Store, 
 			continue
 		}
 		c.parts = append(c.parts, clipPart{startMs: ms, data: seg.Data, size: int64(len(seg.Data))})
+		recorded[ms] = true
+	}
+	if cache != nil && !moderation {
+		parts, release := cache.parts(did, fromMs, toMs, recorded)
+		c.parts = append(c.parts, parts...)
+		c.release = release
 	}
 	sort.SliceStable(c.parts, func(i, j int) bool { return c.parts[i].startMs < c.parts[j].startMs })
 	if len(c.parts) == 0 {
+		c.Close()
 		return nil, ErrClipNotFound
 	}
 	return c, nil
@@ -173,6 +206,51 @@ func (c *Clip) WriteMP4(ctx context.Context, w io.Writer) error {
 	return c.WriteSegments(ctx, w)
 }
 
+type lazyFileSectionReader struct {
+	path      string
+	off       int64
+	remaining int64
+	f         *os.File
+}
+
+func (r *lazyFileSectionReader) Read(p []byte) (int, error) {
+	if r.remaining <= 0 {
+		_ = r.Close()
+		return 0, io.EOF
+	}
+	if r.f == nil {
+		f, err := os.Open(r.path)
+		if err != nil {
+			return 0, fmt.Errorf("open cached clip %s: %w", r.path, err)
+		}
+		if r.off > 0 {
+			if _, err := f.Seek(r.off, io.SeekStart); err != nil {
+				_ = f.Close()
+				return 0, fmt.Errorf("seek cached clip %s: %w", r.path, err)
+			}
+		}
+		r.f = f
+	}
+	if int64(len(p)) > r.remaining {
+		p = p[:r.remaining]
+	}
+	n, err := r.f.Read(p)
+	r.remaining -= int64(n)
+	if err != nil || r.remaining <= 0 {
+		_ = r.Close()
+	}
+	return n, err
+}
+
+func (r *lazyFileSectionReader) Close() error {
+	if r.f == nil {
+		return nil
+	}
+	err := r.f.Close()
+	r.f = nil
+	return err
+}
+
 // open returns a reader over the clip's segment bytes, in order, and a func
 // closing the recordings it opened.
 func (c *Clip) open(ctx context.Context) (io.Reader, func(), error) {
@@ -180,6 +258,12 @@ func (c *Clip) open(ctx context.Context) (io.Reader, func(), error) {
 	var closers []io.Closer
 	opened := map[string]blob.Reader{}
 	for _, p := range c.parts {
+		if p.filePath != "" {
+			r := &lazyFileSectionReader{path: p.filePath, off: p.off, remaining: p.size}
+			readers = append(readers, r)
+			closers = append(closers, r)
+			continue
+		}
 		if p.key == "" {
 			readers = append(readers, bytes.NewReader(p.data))
 			continue

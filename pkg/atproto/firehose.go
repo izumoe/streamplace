@@ -587,6 +587,13 @@ func (atsync *ATProtoSynchronizer) handleIndexedOps(ctx context.Context, evt *in
 				}
 			}
 
+			if collection.String() == constants.PLACE_STREAM_DEFAULT_METADATA {
+				if err := atsync.Model.DeleteMetadataConfiguration(ctx, evt.Repo); err != nil {
+					log.Error(ctx, "failed to delete metadata configuration", "err", err)
+					complete = false
+				}
+			}
+
 			if collection.String() == constants.APP_BSKY_GRAPH_FOLLOW {
 				if r == nil {
 					log.Debug(ctx, "no repo found for follow", "userDID", evt.Repo, "subjectDID", rkey.String())

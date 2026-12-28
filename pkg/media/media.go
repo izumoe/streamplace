@@ -558,6 +558,8 @@ func extractDistributionPolicy(mani *c2patypes.Manifest, segmentStart aqtime.AQT
 
 	policy := &localdb.DistributionPolicy{
 		AllowGenAiTraining: metadataConfig.DistributionPolicy.AllowGenAiTraining,
+		ClippingPolicy:     metadataConfig.DistributionPolicy.ClippingPolicy,
+		ClippingOKBy:       metadataConfig.DistributionPolicy.ClippingOKBy,
 	}
 
 	if metadataConfig.DistributionPolicy.DeleteAfter != nil {
@@ -566,7 +568,7 @@ func extractDistributionPolicy(mani *c2patypes.Manifest, segmentStart aqtime.AQT
 		policy.DeleteAfterSeconds = &deleteAfterSeconds
 	}
 
-	if policy.DeleteAfterSeconds == nil && policy.AllowGenAiTraining == nil {
+	if policy.DeleteAfterSeconds == nil && policy.AllowGenAiTraining == nil && policy.ClippingPolicy == nil && policy.ClippingOKBy == nil {
 		return nil
 	}
 

@@ -3,7 +3,7 @@
 // so navigating away from the home screen stops the requests.
 import { useQuery } from "@tanstack/react-query";
 import { useCallback } from "react";
-import { place } from "streamplace";
+import type { place } from "streamplace";
 import { useStore } from "../lib/store";
 
 export type LivestreamView = place.stream.livestream.LivestreamView;
@@ -24,6 +24,7 @@ export function useLiveUsers() {
     queryKey: ["liveUsers", streamplaceUrl],
     queryFn: async (): Promise<LivestreamView[]> => {
       const agent = await getAgent();
+      const { place } = await import("streamplace");
       const result = await agent.client.call(place.stream.live.getLiveUsers, {
         limit: 50,
       });

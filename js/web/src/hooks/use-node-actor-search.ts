@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { place } from "streamplace";
+import type { place } from "streamplace";
 import { useStore } from "../lib/store";
 
 type Actor = place.stream.live.searchActorsTypeahead.Actor;
@@ -22,6 +22,7 @@ export function useNodeActorSearch(query: string, limit: number) {
     setSearching(true);
     const timeout = setTimeout(async () => {
       try {
+        const { place } = await import("streamplace");
         const response = await agent.client.call(
           place.stream.live.searchActorsTypeahead,
           { q, limit },

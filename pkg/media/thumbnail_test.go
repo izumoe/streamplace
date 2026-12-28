@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"image/jpeg"
 	"image/png"
 	"io"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sync/errgroup"
 	"stream.place/streamplace/pkg/log"
+	"stream.place/streamplace/pkg/muxl"
 	"stream.place/streamplace/test/remote"
 )
 
@@ -164,5 +166,29 @@ func TestThumbnailStall(t *testing.T) {
 		// Testing gave ~22000 bytes
 		require.Greater(t, thumbnail.Len(), 20000)
 		require.Less(t, thumbnail.Len(), 25000)
+	})
+}
+
+func TestThumbnailFromEvents(t *testing.T) {
+	withNoGSTLeaks(t, func() {
+		ctx := log.WithDebugValue(context.Background(), map[string]map[string]int{"function": {"thumbnailFromMP4": 4}})
+		raw, err := os.ReadFile(getFixture("sample-segment.mp4"))
+		require.NoError(t, err)
+		canonical, err := muxl.RunMuxlCanonicalize(ctx, raw, nil)
+		require.NoError(t, err)
+		events, err := unwrapMuxlEvents(ctx, canonical)
+		require.NoError(t, err)
+
+		var out bytes.Buffer
+		require.NoError(t, ThumbnailFromEvents(ctx, events, &out, "jpeg"))
+		require.Greater(t, out.Len(), 0)
+		img, err := jpeg.Decode(bytes.NewReader(out.Bytes()))
+		require.NoError(t, err)
+		require.Greater(t, img.Bounds().Dx(), 0)
+		require.Greater(t, img.Bounds().Dy(), 0)
+
+		var empty bytes.Buffer
+		err = ThumbnailFromEvents(ctx, nil, &empty, "jpeg")
+		require.ErrorContains(t, err, "thumbnail source has no video")
 	})
 }

@@ -54,7 +54,7 @@ type PacketizedSegment struct {
 	BatchDuration time.Duration
 }
 
-var chanSize = 1024
+var chanSize = 128
 
 type SegChan struct {
 	C       chan *Seg

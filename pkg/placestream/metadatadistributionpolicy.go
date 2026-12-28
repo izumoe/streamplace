@@ -23,6 +23,10 @@ type MetadataDistributionPolicy struct {
 	AllowGenAiTraining *bool `json:"allowGenAiTraining,omitempty"`
 	// allowedBroadcasters: List of did:webs of the broadcasters you want to allow to distribute your content. "*" allows anyone. Starting a line with a "!" bans that broadcaster.
 	AllowedBroadcasters []string `json:"allowedBroadcasters,omitempty"`
+	// clippingOKBy: When clippingPolicy is 'on' (or undeclared), who may create clips: 'all' (any signed-in user; default), 'followers' (users who follow the streamer), 'streamerFollows' (users the streamer follows), or 'mods' (moderators holding the 'clip' permission).
+	ClippingOKBy *string `json:"clippingOKBy,omitempty"`
+	// clippingPolicy: Whether viewers may create clips from this content: 'on' (default when undeclared; governed by clippingOKBy) or 'off' (only the creator may clip).
+	ClippingPolicy *string `json:"clippingPolicy,omitempty"`
 	// deleteAfter: Duration in seconds after which segments should be deleted. Each segment will expire N seconds after its creation time. -1 to allow indefinite archival.
 	DeleteAfter *int64 `json:"deleteAfter,omitempty"`
 }

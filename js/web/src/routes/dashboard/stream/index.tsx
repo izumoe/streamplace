@@ -1,3 +1,4 @@
+import { ClipPolicySelector } from "@/components/dashboard/clip-policy-selector";
 import { useDashboardStore } from "@/components/dashboard/dashboard-store-context";
 import { ERTMPSetup } from "@/components/dashboard/ertmp-setup";
 import { ModeratorsManager } from "@/components/dashboard/moderators";
@@ -15,6 +16,11 @@ import {
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
+import {
+  clipAccessModeToDistributionPolicy,
+  resolveClipAccessMode,
+  type ClipAccessMode,
+} from "@/lib/clip";
 import { CUSTOM_LICENSE, LICENSE_OPTIONS } from "@/lib/content-licenses";
 import { CONTENT_WARNINGS } from "@/lib/content-warnings";
 import { useSession } from "@/lib/session";
@@ -72,7 +78,7 @@ const linkClass = cn(
   "lg:border-b-0 lg:[&.active]:border-0",
 );
 
-export function StreamSettingsPage() {
+function StreamSettingsPage() {
   const { t } = useTranslation("common");
 
   return (
@@ -170,6 +176,8 @@ function MetadataSection() {
   const [deleteAfter, setDeleteAfter] = useState<string>(
     String(DEFAULT_CONTENT_METADATA.distributionPolicy.deleteAfter ?? ""),
   );
+  const [clipAccessMode, setClipAccessMode] =
+    useState<ClipAccessMode>("everyone");
   const [saving, setSaving] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [metadataLoad, setMetadataLoad] = useState<{
@@ -221,6 +229,7 @@ function MetadataSection() {
                 "",
             ),
       );
+      setClipAccessMode(resolveClipAccessMode(policy));
       setMetadataLoad({ did: userDid, status: "ready", hasRecord: !!record });
     });
     return () => {
@@ -290,7 +299,11 @@ function MetadataSection() {
       const distPolicy: {
         deleteAfter?: number;
         allowedBroadcasters?: string[];
-      } = {};
+        clippingPolicy?: string;
+        clippingOKBy?: string;
+      } = {
+        ...clipAccessModeToDistributionPolicy(clipAccessMode),
+      };
       if (archiveIndefinite) {
         distPolicy.deleteAfter = INDEFINITE_ARCHIVAL;
       } else if (deleteAfter) {
@@ -342,6 +355,7 @@ function MetadataSection() {
     allowedBroadcasters,
     archiveIndefinite,
     deleteAfter,
+    clipAccessMode,
     createContentMetadata,
     updateContentMetadata,
     t,
@@ -589,6 +603,20 @@ function MetadataSection() {
                 />
               </Field>
             )}
+            <Field
+              label={t("clip-policy-title", {
+                defaultValue: "Who can clip your streams",
+              })}
+              help={t("clip-policy-description", {
+                defaultValue:
+                  "You can always clip your own stream unless clipping is disabled by the node.",
+              })}
+            >
+              <ClipPolicySelector
+                value={clipAccessMode}
+                onChange={setClipAccessMode}
+              />
+            </Field>
           </SubSection>
 
           <button

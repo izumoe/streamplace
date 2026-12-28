@@ -1,8 +1,59 @@
 import tailwindcss from "@tailwindcss/vite";
 import { tanstackRouter } from "@tanstack/router-plugin/vite";
 import react from "@vitejs/plugin-react";
-import { resolve } from "node:path";
-import { defineConfig } from "vite";
+import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { extname, join, resolve } from "node:path";
+import { brotliCompressSync, constants, gzipSync } from "node:zlib";
+import { defineConfig, type Plugin } from "vite";
+
+const COMPRESSIBLE_EXTS = new Set([
+  ".js",
+  ".mjs",
+  ".css",
+  ".svg",
+  ".json",
+  ".wasm",
+  ".html",
+]);
+const MIN_COMPRESS_BYTES = 1024;
+
+function precompressAssetsPlugin(): Plugin {
+  const distDir = resolve(import.meta.dirname, "dist");
+  const walk = (dir: string) => {
+    for (const entry of readdirSync(dir)) {
+      const fullPath = join(dir, entry);
+      const st = statSync(fullPath);
+      if (st.isDirectory()) {
+        walk(fullPath);
+        continue;
+      }
+      if (st.size < MIN_COMPRESS_BYTES) continue;
+      if (fullPath === join(distDir, "index.html")) continue;
+      if (!COMPRESSIBLE_EXTS.has(extname(entry).toLowerCase())) continue;
+
+      const raw = readFileSync(fullPath);
+      const br = brotliCompressSync(raw, {
+        params: {
+          [constants.BROTLI_PARAM_QUALITY]: 11,
+        },
+      });
+      if (br.length < raw.length) {
+        writeFileSync(`${fullPath}.br`, br);
+      }
+      const gz = gzipSync(raw, { level: 9 });
+      if (gz.length < raw.length) {
+        writeFileSync(`${fullPath}.gz`, gz);
+      }
+    }
+  };
+  return {
+    name: "precompress-assets",
+    apply: "build",
+    closeBundle() {
+      walk(distDir);
+    },
+  };
+}
 
 // Conditionally add Sentry plugin for source maps upload in CI.
 function sentryPlugin() {
@@ -37,6 +88,7 @@ export default defineConfig(async () => {
       }),
       react(),
       tailwindcss(),
+      precompressAssetsPlugin(),
       ...(sentry ? [sentry] : []),
     ],
     resolve: {
@@ -47,6 +99,43 @@ export default defineConfig(async () => {
         streamplace: resolve(import.meta.dirname, "../streamplace/src"),
         // @-prefix for src/ — makes imports a bit cleaner and avoids relative path hell.
         "@": resolve(import.meta.dirname, "./src"),
+      },
+    },
+    build: {
+      rolldownOptions: {
+        output: {
+          codeSplitting: {
+            minSize: 20_000,
+            groups: [
+              {
+                name: "vendor-react",
+                test: /node_modules[\\/](react|react-dom|scheduler|use-sync-external-store|zustand)[\\/]/,
+                priority: 30,
+              },
+              {
+                name: "vendor-tanstack",
+                test: /node_modules[\\/]@tanstack[\\/]/,
+                priority: 25,
+              },
+              {
+                name: "vendor-base-ui",
+                test: /node_modules[\\/]@base-ui[\\/]/,
+                minShareCount: 10,
+                priority: 25,
+              },
+              {
+                name: "vendor-i18n",
+                test: /node_modules[\\/](i18next|react-i18next|i18next-fluent|@fluent)[\\/]/,
+                priority: 25,
+              },
+              {
+                name: "vendor-atproto",
+                test: /(?:node_modules[\\/]@atproto[\\/](?:api|lex|xrpc|syntax)|[\\/]js[\\/]streamplace[\\/])/,
+                priority: 20,
+              },
+            ],
+          },
+        },
       },
     },
     server: {
