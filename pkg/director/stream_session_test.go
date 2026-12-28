@@ -20,12 +20,13 @@ import (
 )
 
 func idleStreamSession(b *bus.Bus) (*StreamSession, *media.NewSegmentNotification) {
-	return &StreamSession{
+	s := &StreamSession{
 		cli:         &config.CLI{StreamSessionTimeout: time.Minute},
 		bus:         b,
 		segmentChan: make(chan struct{}),
 		started:     make(chan struct{}),
-	}, &media.NewSegmentNotification{
+	}
+	n := &media.NewSegmentNotification{
 		Segment: &localdb.Segment{
 			RepoDID: "did:example:idle-session",
 			MediaData: &localdb.SegmentMediaData{
@@ -35,6 +36,7 @@ func idleStreamSession(b *bus.Bus) (*StreamSession, *media.NewSegmentNotificatio
 			},
 		},
 	}
+	return s, n
 }
 
 func TestTranscodeBusyReleasesPublicationTurn(t *testing.T) {

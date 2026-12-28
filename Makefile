@@ -328,7 +328,7 @@ iroh-test:
 check: install
 	$(MAKE) golangci-lint
 	pnpm run check
-	@if [ -n "$$(bash hack/gofmt.sh -l)" ]; then echo 'gofmt failed, run make fix'; exit 1; fi
+	@out="$$(bash hack/gofmt.sh -l)"; if [ -n "$$out" ]; then printf '%s\n' "$$out"; echo 'gofmt failed, run make fix'; exit 1; fi
 	RUSTFLAGS="-D warnings" cargo check
 
 .PHONY: fix
